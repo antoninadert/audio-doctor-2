@@ -39,10 +39,6 @@ jobs:
       - name: Build Tauri app
         run: npm run tauri build
 
-      - name: Generate a 3s test clip
-        run: ffmpeg -y -f lavfi -i "sine=frequency=440:duration=3" -c:a pcm_s16le test.wav
-        shell: bash
-
       # Our own installer: clones CrispVoice, creates the venvs, downloads models.
       # This is the step that used to fail on Windows.
       - name: Run our installer (headless)
