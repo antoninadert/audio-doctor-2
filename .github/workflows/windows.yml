@@ -13,7 +13,7 @@ on:
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5
 
@@ -30,7 +30,7 @@ jobs:
           workspaces: src-tauri
 
       - name: Install uv
-        run: pip install uv
+        run: python -m pip install uv
 
       - name: npm install
         run: npm install
@@ -38,17 +38,22 @@ jobs:
       - name: Build Tauri app
         run: npm run tauri build
 
+      # CrispVoice is a separate repo, cloned by the installer at runtime.
+      # We clone it here so the pipeline can actually run.
+      - name: Clone CrispVoice
+        run: git clone --depth 1 https://github.com/Francium-Tech/CrispVoice.git CrispVoice
+
       - name: Install CrispVoice (CPU)
         run: |
-          bash CrispVoice/setup.sh
+          export UV_PYTHON_INSTALL_DIR="$PWD/.runtime"
+          sh CrispVoice/setup.sh
         shell: bash
 
       - name: Generate a 3s test clip
-        run: |
-          ffmpeg -y -f lavfi -i "sine=frequency=440:duration=3" -c:a pcm_s16le test.wav
+        run: ffmpeg -y -f lavfi -i "sine=frequency=440:duration=3" -c:a pcm_s16le test.wav
         shell: bash
 
-      - name: Run the pipeline (this is the real test)
+      - name: Run the pipeline (the real test)
         run: |
           ./src-tauri/target/release/audio-doctor.exe --analyze test.wav
         shell: bash
