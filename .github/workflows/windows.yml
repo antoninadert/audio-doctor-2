@@ -59,10 +59,13 @@ jobs:
           CRISPVOICE_HOME: ${{ github.workspace }}/CrispVoice
 
       # The real test: run the actual CrispVoice pipeline end to end.
+      # The wrapper script adds the Windows shims (resource, deepspeed, paths).
       - name: Run the real pipeline
         run: |
           cd CrispVoice
-          ./.venv/Scripts/python.exe enhance.py ../ci-assets/sample.wav ../out.mp3 --preview 4 --device cpu
+          PY=./.venv/Scripts/python.exe
+          test -f "$PY" || { echo "no venv python"; ls .venv/Scripts 2>/dev/null | head; exit 1; }
+          "$PY" _hermes_run.py ../ci-assets/sample.wav ../out.mp3 --preview 4 --device cpu
         shell: bash
 
       - name: Verify the output
