@@ -39,3 +39,10 @@ ffmpeg -y -hide_banner -loglevel error -i "$OUT/podcast_clean.wav" -i "$OUT/room
   -map "[m]" -ac 1 -ar 44100 -c:a pcm_s16le "$OUT/podcast_noisy.wav"
 
 ls -lh "$OUT"/podcast_*.wav "$OUT"/room_noise.wav
+
+# 4. la meme entree dans un conteneur video (pour le test « video preservee »)
+ffmpeg -y -hide_banner -loglevel error \
+  -f lavfi -i "testsrc2=size=320x240:rate=10:duration=5" -i "$OUT/podcast_noisy.wav" \
+  -map 0:v -map 1:a -c:v mpeg4 -q:v 16 -c:a aac -b:a 96k -shortest -movflags +faststart \
+  "$OUT/podcast_video.mp4"
+ls -lh "$OUT"/podcast_video.mp4

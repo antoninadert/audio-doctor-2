@@ -80,7 +80,7 @@ fn main() {
                 usage();
             }
             let (input, output) = (&positional[0], &positional[1]);
-            match audio_doctor2_lib::engine::render_headless(
+            match audio_doctor2_lib::engine::render_output(
                 input,
                 output,
                 preset.as_deref(),

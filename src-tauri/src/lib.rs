@@ -4,6 +4,7 @@ pub mod bundled;
 pub mod engine;
 pub mod env;
 pub mod installer;
+pub mod mux;
 pub mod probe;
 
 pub use engine::{enhance, render_headless};

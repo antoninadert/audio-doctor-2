@@ -189,10 +189,21 @@ pub async fn enhance(
     preset: Option<String>,
     preview: Option<f64>,
 ) -> Result<String, String> {
-    let req = EnhanceRequest { input, output, preset, preview };
+    // Une cible video (mp4/mkv/mov...) n'est pas un format audio : le pipeline
+    // ecrit un AAC temporaire, puis on remuxe par-dessus. Sinon la video de
+    // l'utilisateur serait perdue (et le MP4 illisible).
+    let final_output = output.clone();
+    let mux_needed = crate::mux::is_video_container(&final_output);
+    let audio_output = if mux_needed {
+        format!("{final_output}.audio.m4a")
+    } else {
+        final_output.clone()
+    };
+    let req = EnhanceRequest { input, output: audio_output.clone(), preset, preview };
     state.cancelled.store(false, Ordering::SeqCst);
 
     let app2 = app.clone();
+    let final_for_task = final_output.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let mut child = build_command(&req)?
             .spawn()
@@ -259,9 +270,26 @@ pub async fn enhance(
 
         let status = child.wait().map_err(|e| e.to_string())?;
         if status.success() {
-            let _ = app2.emit("enhance-done", Done { output: req.output.clone() });
-            Ok(req.output.clone())
+            let out = if mux_needed {
+                match crate::mux::remux(&req.input, &req.output, &final_for_task) {
+                    Ok(_) => {
+                        let _ = std::fs::remove_file(&req.output);
+                        final_for_task.clone()
+                    }
+                    Err(e) => {
+                        let _ = std::fs::remove_file(&req.output);
+                        return Err(format!("remux vers {final_for_task} : {e}"));
+                    }
+                }
+            } else {
+                final_for_task.clone()
+            };
+            let _ = app2.emit("enhance-done", Done { output: out.clone() });
+            Ok(out)
         } else {
+            if mux_needed {
+                let _ = std::fs::remove_file(&req.output);
+            }
             Err("CrispVoice a échoué (voir le journal).".into())
         }
     })
@@ -355,4 +383,28 @@ pub fn render_headless(
 #[tauri::command]
 pub fn cancel_enhance(state: State<AppState>) {
     state.cancelled.store(true, Ordering::SeqCst);
+}
+
+/// Rendu complet, format de sortie compris.
+///
+/// Cible audio (mp3/wav/m4a) : la pipeline ecrit directement dedans.
+/// Cible video (mp4/mkv/mov/avi) : la pipeline ecrit un AAC temporaire, puis la
+/// video d'origine est remuxee **sans reencodage** — l'image reste intacte.
+pub fn render_output(
+    input: &str,
+    output: &str,
+    preset: Option<&str>,
+    preview: Option<f64>,
+) -> Result<String, String> {
+    if !crate::mux::is_video_container(output) {
+        return render_headless(input, output, preset, preview);
+    }
+    let tmp = format!("{output}.audio.m4a");
+    if let Err(e) = render_headless(input, &tmp, preset, preview) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    let res = crate::mux::remux(input, &tmp, output);
+    let _ = std::fs::remove_file(&tmp);
+    res.map(|_| output.to_string())
 }

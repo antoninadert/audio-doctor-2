@@ -14,7 +14,7 @@ use std::path::Path;
 
 use serde::Serialize;
 
-use crate::{audio, engine, env, probe};
+use crate::{audio, engine, probe};
 
 /// Mesures d'un fichier audio.
 #[derive(Serialize, Clone, Default)]
@@ -23,6 +23,8 @@ pub struct Metrics {
     pub codec: String,
     pub sample_rate: u32,
     pub channels: u32,
+    /// Une piste video est presente (elle doit survivre au rendu).
+    pub has_video: bool,
     /// Loudness intégrée (LUFS, EBU R128).
     pub lufs: Option<f64>,
     pub true_peak_db: Option<f64>,
@@ -51,6 +53,7 @@ fn probe_metrics(path: &Path, m: &mut Metrics) {
         m.codec = p.codec;
         m.sample_rate = p.sample_rate;
         m.channels = p.channels;
+        m.has_video = p.has_video;
     }
 }
 
@@ -130,44 +133,21 @@ fn measure(ffmpeg: &str, path: &Path) -> Metrics {
     m
 }
 
-/// ffmpeg le plus fiable : celui du venv CrispVoice (imageio-ffmpeg), c'est
-/// exactement le binaire qu'utilise la pipeline ; à défaut, la résolution
-/// embarquée (assets .xz) puis le PATH.
-fn ffmpeg_for(root: &Path) -> String {
-    if let Some(p) = venv_ffmpeg(root) {
-        return p;
-    }
-    audio::ffmpeg()
-}
-
-fn venv_ffmpeg(root: &Path) -> Option<String> {
-    let py = if cfg!(windows) {
-        root.join(".venv").join("Scripts").join("python.exe")
-    } else {
-        root.join(".venv").join("bin").join("python")
-    };
-    if !py.exists() {
-        return None;
-    }
-    let out = audio::command(&py.to_string_lossy())
-        .args(["-c", "import imageio_ffmpeg;print(imageio_ffmpeg.get_ffmpeg_exe())"])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let p = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    if p.is_empty() || !Path::new(&p).exists() {
-        return None;
-    }
-    Some(p)
-}
-
 /// Chemin de sortie par défaut : `<nom>_studio.<ext>` à côté de l'entrée.
+/// Une entrée vidéo garde son extension : l'image doit revenir avec le son.
 fn default_output(input: &Path) -> String {
     let stem = input.file_stem().unwrap_or_default().to_string_lossy();
+    let ext = if crate::mux::is_video_container(&input.to_string_lossy()) {
+        input
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("mp4")
+            .to_string()
+    } else {
+        "mp3".to_string()
+    };
     input
-        .with_file_name(format!("{stem}_studio.mp3"))
+        .with_file_name(format!("{stem}_studio.{ext}"))
         .to_string_lossy()
         .to_string()
 }
@@ -189,12 +169,11 @@ pub fn run(
         .map(|s| s.to_string())
         .unwrap_or_else(|| default_output(input_path));
 
-    let root = env::require_root()?;
-    let ffmpeg = ffmpeg_for(&root);
+    let ffmpeg = audio::best_ffmpeg();
     let preset = preset.unwrap_or("podcast").to_string();
 
     let before = measure(&ffmpeg, input_path);
-    engine::render_headless(input, &out, Some(&preset), preview)?;
+    engine::render_output(input, &out, Some(&preset), preview)?;
 
     let out_path = Path::new(&out);
     if !out_path.exists() {

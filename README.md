@@ -63,6 +63,22 @@ deepspeed ne sert qu'à l'entraînement et exige un compilateur C++. L'installeu
 reposé à chaque rendu, et `--check` expose `"deepspeed_stub": true` seulement si
 `import deepspeed` réussit réellement.
 
+## Vidéo : le son change, l'image reste
+
+Le moteur CrispVoice ne produit que de l'audio. Quand tu choisis une sortie
+`.mp4`, `.m4v`, `.mov`, `.mkv` ou `.avi`, l'app :
+
+1. restaure le son dans un AAC temporaire,
+2. remuxe la **piste vidéo d'origine copiée telle quelle** (`-c:v copy`, aucun
+   réencodage, md5 du flux identique) par-dessus ce nouvel audio,
+3. supprime le temporaire.
+
+La vidéo est donc bit pour bit celle d'entrée, seule la bande-son est traitée.
+Sans ça, une sortie MP4 contenait du PCM brut sans image — illisible dans le
+Lecteur multimédia Windows. `--analyze` signale `has_video` avant/après, et
+une entrée vidéo garde son extension dans le nom de sortie par défaut
+(`clip_studio.mp4`).
+
 ## Tests
 
 `.github/workflows/windows.yml` construit l'exe sur un vrai runner Windows,

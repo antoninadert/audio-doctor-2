@@ -9,6 +9,7 @@ produit.
 | `podcast_clean.wav` | référence : 0,6 s de silence + 3,8 s de voix + 0,6 s de silence |
 | `room_noise.wav` | le bruit injecté (rose + ronflement 50 Hz), 5 s |
 | `podcast_noisy.wav` | l'entrée testée : `clean + noise`, SNR ≈ 7 dB |
+| `podcast_video.mp4` | la même entrée dans un conteneur vidéo (mpeg4 320×240 + cet audio) |
 
 5 s, mono 44,1 kHz, PCM 16 bits — assez court pour tourner en CI, assez long
 pour contenir de la parole continue et des zones de bruit pur.

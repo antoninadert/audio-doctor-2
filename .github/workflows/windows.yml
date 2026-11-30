@@ -97,6 +97,38 @@ jobs:
             out.mp3 | tee score.json
           echo "STEP_OK=improved"
 
+      # Video in -> video out. The pipeline only knows audio, so the app renders
+      # an AAC and remuxes the ORIGINAL video stream on top. Without this the
+      # user lost their picture and got an MP4 carrying raw PCM (unplayable in
+      # Windows Media Player).
+      - name: Keep the video, replace the audio
+        run: |
+          "${{ steps.exe.outputs.exe }}" --render ci-assets/podcast_video.mp4 out.mp4
+          test -s out.mp4 || { echo "STEP_FAIL=no_video_output"; exit 1; }
+          PY="$CRISPVOICE_HOME/.venv/Scripts/python.exe"
+          "$PY" - <<'PYEOF'
+          import subprocess, sys
+          import imageio_ffmpeg
+
+          ff = imageio_ffmpeg.get_ffmpeg_exe()
+          info = subprocess.run([ff, "-hide_banner", "-i", "out.mp4"],
+                                capture_output=True, text=True).stderr
+          print(info.strip())
+
+          def video_md5(path):
+              return subprocess.run([ff, "-v", "error", "-i", path, "-map", "0:v",
+                                     "-c", "copy", "-f", "md5", "-"],
+                                    capture_output=True, text=True).stdout.strip()
+
+          before, after = video_md5("ci-assets/podcast_video.mp4"), video_md5("out.mp4")
+          print("video md5 in :", before)
+          print("video md5 out:", after)
+          has_both = "Video:" in info and "Audio:" in info
+          untouched = bool(before) and before == after
+          sys.exit(0 if has_both and untouched else 1)
+          PYEOF
+          echo "STEP_OK=video_preserved"
+
       - name: Upload the exe, the audio and the reports
         if: always()
         uses: actions/upload-artifact@v5
@@ -105,6 +137,7 @@ jobs:
           path: |
             src-tauri/target/release/*.exe
             out.mp3
+            out.mp4
             analyze.json
             score.json
             env.json

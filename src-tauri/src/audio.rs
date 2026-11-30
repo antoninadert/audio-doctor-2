@@ -59,6 +59,40 @@ pub fn available() -> bool {
         .unwrap_or(false)
 }
 
+/// ffmpeg le plus fiable pour mesurer/muxer : celui du venv CrispVoice
+/// (imageio-ffmpeg), c'est exactement le binaire qu'utilise la pipeline ; a
+/// defaut la resolution embarquee (assets .xz) puis le PATH.
+pub fn best_ffmpeg() -> String {
+    if let Some(p) = venv_ffmpeg() {
+        return p;
+    }
+    ffmpeg()
+}
+
+fn venv_ffmpeg() -> Option<String> {
+    let root = crate::env::root();
+    let py = if cfg!(windows) {
+        root.join(".venv").join("Scripts").join("python.exe")
+    } else {
+        root.join(".venv").join("bin").join("python")
+    };
+    if !py.exists() {
+        return None;
+    }
+    let out = command(&py.to_string_lossy())
+        .args(["-c", "import imageio_ffmpeg;print(imageio_ffmpeg.get_ffmpeg_exe())"])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let p = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if p.is_empty() || !std::path::Path::new(&p).exists() {
+        return None;
+    }
+    Some(p)
+}
+
 /// Capture stderr (astats/loudnorm logent sur stderr).
 pub fn capture_stderr(program: &str, args: &[String]) -> String {
     command(program)
