@@ -69,6 +69,7 @@ jobs:
           "${{ steps.exe.outputs.exe }}" --check | tee env.json
           grep -q '"model_ready": true' env.json || { echo "STEP_FAIL=model_missing"; exit 1; }
           grep -q '"python": true' env.json || { echo "STEP_FAIL=python_missing"; exit 1; }
+          grep -q '"deepspeed_stub": true' env.json || { echo "STEP_FAIL=deepspeed_stub_missing"; exit 1; }
           echo "STEP_OK=env_ready"
 
       # The real test: restoration + objective before/after measurements, on a

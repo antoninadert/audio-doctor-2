@@ -30,6 +30,13 @@ pub struct Environment {
     pub model_ready: bool,
     /// ffmpeg est utilisable (via imageio-ffmpeg dans le venv).
     pub ffmpeg_ready: bool,
+    /// Le stub `deepspeed` est importable dans le venv.
+    ///
+    /// `resemble_enhance` importe deepspeed (dependance d'entrainement) au
+    /// chargement du modele. Le vrai paquet exige un compilateur : on installe
+    /// a la place un stub d'inference. S'il manque, le rendu echoue juste
+    /// apres le chargement du modele — d'ou ce drapeau explicite.
+    pub deepspeed_stub: bool,
     /// `git` est disponible (requis pour l'installation).
     pub git_ready: bool,
     /// `bash` est disponible (requis pour setup.sh sous Windows).
@@ -48,6 +55,17 @@ fn cmd_no_window(program: &str) -> Command {
 fn has(program: &str) -> bool {
     cmd_no_window(program)
         .arg("--version")
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+}
+
+/// Vrai si ce bout de Python s'execute sans erreur dans l'interpreteur donne.
+/// Sert aux verifications qui ne sont fiables que par execution (un shim
+/// present sur disque peut etre du code mort).
+fn py_ok(py: &Path, code: &str) -> bool {
+    cmd_no_window(&py.to_string_lossy())
+        .args(["-c", code])
         .output()
         .map(|o| o.status.success())
         .unwrap_or(false)
@@ -92,18 +110,25 @@ pub fn check_environment() -> Environment {
     let bash_ready = has("bash");
 
     // ffmpeg : imageio-ffmpeg est embarqué dans le venv CrispVoice.
-    let ffmpeg_ready = python && {
-        let py = if root.join(".venv").join("bin").join("python").exists() {
-            root.join(".venv").join("bin").join("python")
-        } else {
-            root.join(".venv").join("Scripts").join("python.exe")
-        };
-        cmd_no_window(&py.to_string_lossy())
-            .args(["-c", "import imageio_ffmpeg;print(imageio_ffmpeg.get_ffmpeg_exe())"])
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false)
+    let venv_py = if root.join(".venv").join("bin").join("python").exists() {
+        Some(root.join(".venv").join("bin").join("python"))
+    } else if root.join(".venv").join("Scripts").join("python.exe").exists() {
+        Some(root.join(".venv").join("Scripts").join("python.exe"))
+    } else {
+        None
     };
+
+    let ffmpeg_ready = venv_py
+        .as_ref()
+        .map(|py| py_ok(py, "import imageio_ffmpeg;imageio_ffmpeg.get_ffmpeg_exe()"))
+        .unwrap_or(false);
+
+    // Un vrai deepspeed exige un compilateur : on veut le stub, et on veut
+    // qu'il s'importe (pas seulement qu'il existe sur disque).
+    let deepspeed_stub = venv_py
+        .as_ref()
+        .map(|py| py_ok(py, "import deepspeed;assert deepspeed.__version__.endswith('stub')"))
+        .unwrap_or(false);
 
     let hint = if !root_exists {
         "CrispVoice absent : clique sur « Installer CrispVoice » pour le télécharger.".to_string()
@@ -115,6 +140,8 @@ pub fn check_environment() -> Environment {
         "Poids du modèle absents. Télécharge-les (~900 Mo) via ./setup.sh.".to_string()
     } else if !ffmpeg_ready {
         "ffmpeg indisponible dans le venv. Relance ./setup.sh.".to_string()
+    } else if !deepspeed_stub {
+        "Patch deepspeed absent : il est reposé au prochain rendu.".to_string()
     } else {
         "Prêt.".to_string()
     };
@@ -126,6 +153,7 @@ pub fn check_environment() -> Environment {
         python,
         model_ready,
         ffmpeg_ready,
+        deepspeed_stub,
         git_ready,
         bash_ready,
         hint,

@@ -57,6 +57,12 @@ sortie `[chunk i/n] xx%` pour la barre de progression, et relaie les erreurs.
 Sous Windows, il appelle directement `.venv/Scripts/python.exe` car le lanceur
 `enhance` est un script shell POSIX.
 
+`resemble_enhance` importe `deepspeed` au chargement du modèle, alors que
+deepspeed ne sert qu'à l'entraînement et exige un compilateur C++. L'installeur
+écrit donc un **stub** `deepspeed` dans le venv (inference uniquement) ; il est
+reposé à chaque rendu, et `--check` expose `"deepspeed_stub": true` seulement si
+`import deepspeed` réussit réellement.
+
 ## Tests
 
 `.github/workflows/windows.yml` construit l'exe sur un vrai runner Windows,
