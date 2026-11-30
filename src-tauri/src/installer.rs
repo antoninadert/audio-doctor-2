@@ -287,6 +287,17 @@ where
         write_resource_shim(&root)?;
         write_python_wrapper(&root)?;
         // Reparer le blend est justement la raison de relancer l'installation.
+        if !dfn_ready(&root) {
+            // `df` importe pkg_resources ; un venv uv n'embarque pas setuptools.
+            let uv2 = ensure_uv()?;
+            let _ = run_uv(
+                &uv2,
+                &["pip", "install", "--python", &venv_python(".venv-dfn"), "setuptools<81"],
+                &root,
+                &|_l| {},
+            );
+        }
+        patch_dfn_utils(&root)?;
         if let Err(e) = warm_dfn_model(&root) {
             prog(99, "Attention".into(), e);
         }
@@ -319,11 +330,12 @@ where
 
     prog(55, "DeepFilterNet".into(), "venv".into());
     run_uv(&uv, &["venv", "--python", py, ".venv-dfn"], &root, &|l| prog(55, "DeepFilterNet".into(), l))?;
-    run_uv(&uv, &["pip", "install", "--python", &venv_python(".venv-dfn"), cpu[0], cpu[1], "deepfilternet", "torch==2.1.2", "torchaudio==2.1.2", "numpy<2", "soundfile"], &root, &|l| prog(55, "DeepFilterNet".into(), l))?;
+    run_uv(&uv, &["pip", "install", "--python", &venv_python(".venv-dfn"), cpu[0], cpu[1], "deepfilternet", "torch==2.1.2", "torchaudio==2.1.2", "numpy<2", "soundfile", "setuptools<81"], &root, &|l| prog(55, "DeepFilterNet".into(), l))?;
 
     // Le binaire DeepFilterNet telecharge son modele au premier lancement.
     // S'il echoue, le blend est saute EN SILENCE et la sortie devient 100 %
     // regeneree (voix qui derive) : on pre-telecharge ici, et on signale.
+    patch_dfn_utils(&root)?;
     if let Err(e) = warm_dfn_model(&root) {
         prog(56, "Attention".into(), e);
     }
@@ -464,7 +476,17 @@ def venv_exe(name: str, binary: str) -> Path:
         "enhancer = load_enhancer(RUN_DIR, 'cpu')",
     );
 
-    // 7. Blend DeepFilterNet : c'est l'ancre qui garde la voix reelle. Sauter
+    // 7. Le binaire DeepFilterNet nomme sa sortie d'apres le modele qu'il
+    //    choisit (`_DeepFilterNet2.wav`, `_DeepFilterNet3.wav` selon les
+    //    checkpoints disponibles), alors que le script attend un nom en dur :
+    //    le blend etait saute en silence. On prend la sortie produite.
+    out = out.replace(
+        r#"    out48 = tmp / "dfn_in_DeepFilterNet3.wav""#,
+        r#"    outs = sorted(tmp.glob("dfn_in_*DeepFilterNet*.wav"), key=lambda p: p.stat().st_mtime)
+    out48 = outs[-1] if outs else tmp / "dfn_in_DeepFilterNet3.wav""#,
+    );
+
+    // 8. Blend DeepFilterNet : c'est l'ancre qui garde la voix reelle. Sauter
     //    en silence donne une sortie 100 % regeneree (mots plausibles mais
     //    vides) : on le dit fort dans le journal de l'UI.
     out = out.replace(
@@ -624,6 +646,40 @@ fn download_clearvoice_model(root: &Path) -> Result<(), String> {
     if !marker.exists() {
         download(&format!("{base}/last_best_checkpoint"), &marker, &noop)?;
     }
+    Ok(())
+}
+
+/// `df/utils.py` importe `torch._six`, supprime dans torch >= 2.0.
+///
+/// deepfilternet 0.5.6 est le seul paquet disponible, et Python 3.11 impose
+/// torch >= 2.0 : sans ce correctif `deepFilter` ne demarre pas du tout,
+/// `.venv-dfn` a l'air installe mais le blend est saute et la sortie devient
+/// 100 % regeneree (la voix derive, les mots deviennent du charabia).
+pub fn patch_dfn_utils(root: &Path) -> Result<(), String> {
+    let sp = if cfg!(windows) {
+        root.join(".venv-dfn").join("Lib").join("site-packages")
+    } else {
+        root.join(".venv-dfn")
+            .join("lib")
+            .join("python3.11")
+            .join("site-packages")
+    };
+    let file = sp.join("df").join("utils.py");
+    if !file.exists() {
+        return Ok(());
+    }
+    let src = std::fs::read_to_string(&file).map_err(|e| e.to_string())?;
+    // Deja corrige ? (le correctif laisse `string_classes = (str, bytes)`)
+    if !src.contains("from torch._six import string_classes")
+        || src.contains("string_classes = (str, bytes)")
+    {
+        return Ok(());
+    }
+    let out = src.replace(
+        "from torch._six import string_classes",
+        "try:\n    from torch._six import string_classes\nexcept ModuleNotFoundError:  # torch >= 2.0\n    string_classes = (str, bytes)",
+    );
+    std::fs::write(&file, out).map_err(|e| format!("ecriture df/utils.py : {e}"))?;
     Ok(())
 }
 

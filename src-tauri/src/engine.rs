@@ -114,6 +114,7 @@ fn build_command(req: &EnhanceRequest) -> Result<std::process::Command, String> 
     crate::installer::fix_hparams_yaml(&root)?;
     crate::installer::write_deepspeed_stub(&root)?;
     crate::installer::write_resource_shim(&root)?;
+    crate::installer::patch_dfn_utils(&root)?;
 
     // Toujours reecrire : le contenu du wrapper evolue avec les correctifs.
     let wrapper = root.join("_hermes_run.py");
@@ -313,6 +314,7 @@ pub fn render_headless(
     crate::installer::fix_hparams_yaml(&root)?;
     crate::installer::write_deepspeed_stub(&root)?;
     crate::installer::write_resource_shim(&root)?;
+    crate::installer::patch_dfn_utils(&root)?;
     let wrapper = root.join("_hermes_run.py");
     write_wrapper(&wrapper)?;
 
