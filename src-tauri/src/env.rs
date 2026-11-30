@@ -37,6 +37,12 @@ pub struct Environment {
     /// a la place un stub d'inference. S'il manque, le rendu echoue juste
     /// apres le chargement du modele — d'ou ce drapeau explicite.
     pub deepspeed_stub: bool,
+    /// Le modele DeepFilterNet est en cache (blend disponible).
+    ///
+    /// Sans lui, `dfn_denoise` renvoie un chemin mort, le blend est saute et la
+    /// sortie est 100 % regeneree par le modele de diffusion : la voix derive et
+    /// les mots peuvent devenir du charabia plausible.
+    pub dfn_ready: bool,
     /// `git` est disponible (requis pour l'installation).
     pub git_ready: bool,
     /// `bash` est disponible (requis pour setup.sh sous Windows).
@@ -130,6 +136,10 @@ pub fn check_environment() -> Environment {
         .map(|py| py_ok(py, "import deepspeed;assert deepspeed.__version__.endswith('stub')"))
         .unwrap_or(false);
 
+    // Blend : le modele DeepFilterNet est telecharge par le binaire au premier
+    // lancement. Absent, la sortie devient 100 % regeneree.
+    let dfn_ready = crate::installer::dfn_model_ready(&root);
+
     let hint = if !root_exists {
         "CrispVoice absent : clique sur « Installer CrispVoice » pour le télécharger.".to_string()
     } else if !launcher {
@@ -142,6 +152,8 @@ pub fn check_environment() -> Environment {
         "ffmpeg indisponible dans le venv. Relance ./setup.sh.".to_string()
     } else if !deepspeed_stub {
         "Patch deepspeed absent : il est reposé au prochain rendu.".to_string()
+    } else if !dfn_ready {
+        "Blend DeepFilterNet indisponible (modèle non téléchargé) : la sortie sera 100 % régénérée et la voix peut dériver. Relance l'installation.".to_string()
     } else {
         "Prêt.".to_string()
     };
@@ -154,6 +166,7 @@ pub fn check_environment() -> Environment {
         model_ready,
         ffmpeg_ready,
         deepspeed_stub,
+        dfn_ready,
         git_ready,
         bash_ready,
         hint,

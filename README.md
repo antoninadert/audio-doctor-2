@@ -63,6 +63,12 @@ deepspeed ne sert qu'à l'entraînement et exige un compilateur C++. L'installeu
 reposé à chaque rendu, et `--check` expose `"deepspeed_stub": true` seulement si
 `import deepspeed` réussit réellement.
 
+Le deuxième étage du modèle est **génératif** : il ne « nettoie » pas le signal,
+il le **re-synthétise** (diffusion), donc il peut produire une voix propre aux
+mots vides. L'ancre qui garde la voix réelle est le blend DeepFilterNet (25 %
+de l'original débruité, préservant la phase). `dfn_ready` dans `--check` dit si
+ce blend est disponible ; sans lui la sortie est 100 % régénérée.
+
 ## Vidéo : le son change, l'image reste
 
 Le moteur CrispVoice ne produit que de l'audio. Quand tu choisis une sortie

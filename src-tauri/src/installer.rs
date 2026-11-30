@@ -309,6 +309,14 @@ where
     run_uv(&uv, &["venv", "--python", py, ".venv-dfn"], &root, &|l| prog(55, "DeepFilterNet".into(), l))?;
     run_uv(&uv, &["pip", "install", "--python", &venv_python(".venv-dfn"), cpu[0], cpu[1], "deepfilternet", "torch==2.1.2", "torchaudio==2.1.2", "numpy<2", "soundfile"], &root, &|l| prog(55, "DeepFilterNet".into(), l))?;
 
+    // Le binaire DeepFilterNet telecharge son modele au premier lancement.
+    // S'il echoue, le blend est saute EN SILENCE et la sortie devient 100 %
+    // regeneree (voix qui derive) : on pre-telecharge ici, et on signale.
+    if let Err(e) = warm_dfn_model(&root) {
+        prog(56, "Attention".into(), e.clone());
+        let _ = std::fs::write(root.join("models").join("dfn-cache").join("FAILED"), e);
+    }
+
     prog(65, "ClearerVoice".into(), "venv".into());
     run_uv(&uv, &["venv", "--python", py, ".venv-cv"], &root, &|l| prog(65, "ClearerVoice".into(), l))?;
     run_uv(&uv, &["pip", "install", "--python", &venv_python(".venv-cv"), cpu[0], cpu[1], "clearvoice"], &root, &|l| prog(65, "ClearerVoice".into(), l))?;
@@ -443,6 +451,14 @@ def venv_exe(name: str, binary: str) -> Path:
     out = out.replace(
         "enhancer = load_enhancer(RUN_DIR, args.device)",
         "enhancer = load_enhancer(RUN_DIR, 'cpu')",
+    );
+
+    // 7. Blend DeepFilterNet : c'est l'ancre qui garde la voix reelle. Sauter
+    //    en silence donne une sortie 100 % regeneree (mots plausibles mais
+    //    vides) : on le dit fort dans le journal de l'UI.
+    out = out.replace(
+        r#"print("note: .venv-dfn missing, skipping blend (rerun setup.sh)", flush=True)"#,
+        r#"print("ATTENTION: blend DeepFilterNet indisponible -> sortie 100% regeneree, la voix peut deriver. Relance l'installation.", flush=True)"#,
     );
 
     std::fs::write(&file, out).map_err(|e| format!("ecriture enhance.py : {e}"))?;
@@ -596,6 +612,88 @@ fn download_clearvoice_model(root: &Path) -> Result<(), String> {
     let marker = dir.join("last_best_checkpoint");
     if !marker.exists() {
         download(&format!("{base}/last_best_checkpoint"), &marker, &noop)?;
+    }
+    Ok(())
+}
+
+/// Le modele DeepFilterNet (telecharge par le binaire) est present.
+pub fn dfn_model_ready(root: &Path) -> bool {
+    let ck = root
+        .join("models")
+        .join("dfn-cache")
+        .join("DeepFilterNet")
+        .join("DeepFilterNet3")
+        .join("checkpoints");
+    ck.is_dir()
+        && std::fs::read_dir(&ck)
+            .map(|mut d| d.next().is_some())
+            .unwrap_or(false)
+}
+
+/// Force le telechargement du modele DeepFilterNet (~8 Mo) en lancant le
+/// binaire sur 1 s de bruit.
+///
+/// Le binaire le recupere lui-meme au premier lancement ; s'il n'y arrive pas,
+/// `dfn_denoise` renvoie un chemin mort, le blend est saute et la sortie
+/// devient 100 % regeneree (voix qui derive). On prefere le savoir a
+/// l'installation qu'a l'ecoute.
+pub fn warm_dfn_model(root: &Path) -> Result<(), String> {
+    let bin = if cfg!(windows) {
+        root.join(".venv-dfn").join("Scripts").join("deepFilter.exe")
+    } else {
+        root.join(".venv-dfn").join("bin").join("deepFilter")
+    };
+    if !bin.exists() || dfn_model_ready(root) {
+        return Ok(());
+    }
+    let models = root.join("models");
+    std::fs::create_dir_all(&models).map_err(|e| e.to_string())?;
+    let py = if cfg!(windows) {
+        root.join(".venv").join("Scripts").join("python.exe")
+    } else {
+        root.join(".venv").join("bin").join("python")
+    };
+    if !py.exists() {
+        return Err("Python du venv absent : DeepFilterNet ne peut pas etre prechauffe".into());
+    }
+
+    // 1 s de bruit a -40 dB en 48 kHz : entree minimale valide pour le binaire.
+    let probe = models.join("dfn-probe.wav");
+    let code = format!(
+        "import wave,struct,random\n\
+         w=wave.open(r'{}','wb')\n\
+         w.setnchannels(1);w.setsampwidth(2);w.setframerate(48000)\n\
+         w.writeframes(b''.join(struct.pack('<h', random.randint(-300,300)) for _ in range(48000)))\n\
+         w.close()",
+        probe.display()
+    );
+    let made = cmd(&py.to_string_lossy())
+        .args(["-c", &code])
+        .output()
+        .map_err(|e| format!("probe wav : {e}"))?;
+    if !made.status.success() {
+        return Err(format!(
+            "probe wav : {}",
+            String::from_utf8_lossy(&made.stderr).trim()
+        ));
+    }
+
+    let out = cmd(&bin.to_string_lossy())
+        .arg(&probe)
+        .args(["-o", &models.to_string_lossy()])
+        .env("XDG_CACHE_HOME", models.join("dfn-cache"))
+        .output()
+        .map_err(|e| format!("DeepFilterNet ne demarre pas : {e}"))?;
+    let _ = std::fs::remove_file(&probe);
+    let _ = std::fs::remove_file(models.join("dfn-probe_DeepFilterNet3.wav"));
+
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        let last = err.lines().last().unwrap_or("code de sortie non nul");
+        return Err(format!(
+            "DeepFilterNet : modele non telechargeable ({}) — le blend sera indisponible",
+            last.trim()
+        ));
     }
     Ok(())
 }
