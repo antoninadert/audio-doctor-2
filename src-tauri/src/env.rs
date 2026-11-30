@@ -138,7 +138,7 @@ pub fn check_environment() -> Environment {
 
     // Blend : le modele DeepFilterNet est telecharge par le binaire au premier
     // lancement. Absent, la sortie devient 100 % regeneree.
-    let dfn_ready = crate::installer::dfn_model_ready(&root);
+    let dfn_ready = crate::installer::dfn_ready(&root);
 
     let hint = if !root_exists {
         "CrispVoice absent : clique sur « Installer CrispVoice » pour le télécharger.".to_string()

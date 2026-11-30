@@ -222,40 +222,48 @@ where
     prog(2, "Préparation de l'installeur".into(), "uv".into());
     let uv = ensure_uv()?;
 
-    // 2. Téléchargement du dépôt (zip) + extraction, s'il manque.
+    // 2. Dépôt CrispVoice : adopté s'il existe déjà, téléchargé sinon.
     let marker = root.join(".installed_repo");
     if !marker.exists() {
-        if root.exists() && !root.join("enhance.py").exists() {
-            return Err(format!(
-                "{} existe mais n'est pas un clone CrispVoice. Supprime-le ou fixe CRISPVOICE_HOME.",
-                root.display()
-            ));
-        }
-        prog(5, "Téléchargement de CrispVoice".into(), "GitHub".into());
-        let tmp = root.with_extension("zip");
-        if let Some(p) = tmp.parent() {
-            std::fs::create_dir_all(p).map_err(|e| e.to_string())?;
-        }
-        let p2 = prog_ref(&prog);
-        download(REPO_ZIP, &tmp, &|f| p2(5 + (f * 10.0) as u8))?;
-        prog(15, "Extraction".into(), "zip".into());
-        let extract_to = root.with_extension("extract");
-        let _ = std::fs::remove_dir_all(&extract_to);
-        unzip(&tmp, &extract_to)?;
-        let _ = std::fs::remove_file(&tmp);
-        let inner = single_dir(&extract_to).ok_or("archive CrispVoice illisible")?;
-        if root.exists() {
-            std::fs::remove_dir_all(&root).map_err(|e| e.to_string())?;
-        }
-        std::fs::rename(&inner, &root).map_err(|e| e.to_string())?;
-        let _ = std::fs::remove_dir_all(&extract_to);
+        if root.join("enhance.py").exists() {
+            // Un arbre CrispVoice est déjà là (clone git, copie manuelle). On
+            // l'adopte en place : le supprimer pour le re-télécharger effaçait
+            // au passage les venvs et les ~900 Mo de modèles de l'utilisateur.
+            prog(5, "CrispVoice existant".into(), "adopté en place".into());
+            std::fs::write(&marker, b"ok").map_err(|e| e.to_string())?;
+        } else {
+            if root.exists() {
+                return Err(format!(
+                    "{} existe mais n'est pas un clone CrispVoice. Supprime-le ou fixe CRISPVOICE_HOME.",
+                    root.display()
+                ));
+            }
+            prog(5, "Téléchargement de CrispVoice".into(), "GitHub".into());
+            let tmp = root.with_extension("zip");
+            if let Some(p) = tmp.parent() {
+                std::fs::create_dir_all(p).map_err(|e| e.to_string())?;
+            }
+            let p2 = prog_ref(&prog);
+            download(REPO_ZIP, &tmp, &|f| p2(5 + (f * 10.0) as u8))?;
+            prog(15, "Extraction".into(), "zip".into());
+            let extract_to = root.with_extension("extract");
+            let _ = std::fs::remove_dir_all(&extract_to);
+            unzip(&tmp, &extract_to)?;
+            let _ = std::fs::remove_file(&tmp);
+            let inner = single_dir(&extract_to).ok_or("archive CrispVoice illisible")?;
+            if root.exists() {
+                std::fs::remove_dir_all(&root).map_err(|e| e.to_string())?;
+            }
+            std::fs::rename(&inner, &root).map_err(|e| e.to_string())?;
+            let _ = std::fs::remove_dir_all(&extract_to);
 
-        // 2b. Rendre CrispVoice multiplateforme.
-        //
-        // Le dépôt encode des chemins POSIX (`{venv}/bin/python`) qui n'existent
-        // pas sous Windows (`Scripts/python.exe`). On réécrit enhance.py avant
-        // toute exécution, sinon la clarity front-end et le blend sont sautés.
-        std::fs::write(&marker, b"ok").map_err(|e| e.to_string())?;
+            // 2b. Rendre CrispVoice multiplateforme.
+            //
+            // Le dépôt encode des chemins POSIX (`{venv}/bin/python`) qui n'existent
+            // pas sous Windows (`Scripts/python.exe`). On réécrit enhance.py avant
+            // toute exécution, sinon la clarity front-end et le blend sont sautés.
+            std::fs::write(&marker, b"ok").map_err(|e| e.to_string())?;
+        }
     }
 
     // 2c. Correctifs appliqués À CHAQUE installation, pas seulement à la première.
@@ -278,6 +286,10 @@ where
         write_deepspeed_stub(&root)?;
         write_resource_shim(&root)?;
         write_python_wrapper(&root)?;
+        // Reparer le blend est justement la raison de relancer l'installation.
+        if let Err(e) = warm_dfn_model(&root) {
+            prog(99, "Attention".into(), e);
+        }
         prog(100, "Déjà installé".into(), "Rien à faire.".into());
         return Ok("CrispVoice déjà installé.".into());
     }
@@ -313,8 +325,7 @@ where
     // S'il echoue, le blend est saute EN SILENCE et la sortie devient 100 %
     // regeneree (voix qui derive) : on pre-telecharge ici, et on signale.
     if let Err(e) = warm_dfn_model(&root) {
-        prog(56, "Attention".into(), e.clone());
-        let _ = std::fs::write(root.join("models").join("dfn-cache").join("FAILED"), e);
+        prog(56, "Attention".into(), e);
     }
 
     prog(65, "ClearerVoice".into(), "venv".into());
@@ -616,22 +627,26 @@ fn download_clearvoice_model(root: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Le modele DeepFilterNet (telecharge par le binaire) est present.
-pub fn dfn_model_ready(root: &Path) -> bool {
-    let ck = root
-        .join("models")
-        .join("dfn-cache")
-        .join("DeepFilterNet")
+/// Le blend DeepFilterNet est-il réellement utilisable ?
+///
+/// On ne devine pas l'emplacement du modele : sous Windows le binaire ignore
+/// `XDG_CACHE_HOME` et ecrit dans `%LOCALAPPDATA%`. La seule preuve fiable est
+/// le marqueur ecrit apres un passage reussi du binaire (voir
+/// `warm_dfn_model`). L'ancienne heuristique (`checkpoints/` dans le projet)
+/// reste acceptee pour les installs ou le modele est bien la.
+pub fn dfn_ready(root: &Path) -> bool {
+    let dir = root.join("models").join("dfn-cache");
+    if dir.join("OK").exists() {
+        return true;
+    }
+    dir.join("DeepFilterNet")
         .join("DeepFilterNet3")
-        .join("checkpoints");
-    ck.is_dir()
-        && std::fs::read_dir(&ck)
-            .map(|mut d| d.next().is_some())
-            .unwrap_or(false)
+        .join("checkpoints")
+        .is_dir()
 }
 
 /// Force le telechargement du modele DeepFilterNet (~8 Mo) en lancant le
-/// binaire sur 1 s de bruit.
+/// binaire sur 1 s de bruit, puis marque le resultat.
 ///
 /// Le binaire le recupere lui-meme au premier lancement ; s'il n'y arrive pas,
 /// `dfn_denoise` renvoie un chemin mort, le blend est saute et la sortie
@@ -643,11 +658,16 @@ pub fn warm_dfn_model(root: &Path) -> Result<(), String> {
     } else {
         root.join(".venv-dfn").join("bin").join("deepFilter")
     };
-    if !bin.exists() || dfn_model_ready(root) {
+    if !bin.exists() {
         return Ok(());
     }
+    let cache = root.join("models").join("dfn-cache");
+    std::fs::create_dir_all(&cache).map_err(|e| e.to_string())?;
+    if cache.join("OK").exists() && !cache.join("FAILED").exists() {
+        return Ok(());
+    }
+
     let models = root.join("models");
-    std::fs::create_dir_all(&models).map_err(|e| e.to_string())?;
     let py = if cfg!(windows) {
         root.join(".venv").join("Scripts").join("python.exe")
     } else {
@@ -657,7 +677,7 @@ pub fn warm_dfn_model(root: &Path) -> Result<(), String> {
         return Err("Python du venv absent : DeepFilterNet ne peut pas etre prechauffe".into());
     }
 
-    // 1 s de bruit a -40 dB en 48 kHz : entree minimale valide pour le binaire.
+    // 1 s de bruit faible en 48 kHz : entree minimale valide pour le binaire.
     let probe = models.join("dfn-probe.wav");
     let code = format!(
         "import wave,struct,random\n\
@@ -681,7 +701,7 @@ pub fn warm_dfn_model(root: &Path) -> Result<(), String> {
     let out = cmd(&bin.to_string_lossy())
         .arg(&probe)
         .args(["-o", &models.to_string_lossy()])
-        .env("XDG_CACHE_HOME", models.join("dfn-cache"))
+        .env("XDG_CACHE_HOME", &cache)
         .output()
         .map_err(|e| format!("DeepFilterNet ne demarre pas : {e}"))?;
     let _ = std::fs::remove_file(&probe);
@@ -690,11 +710,15 @@ pub fn warm_dfn_model(root: &Path) -> Result<(), String> {
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
         let last = err.lines().last().unwrap_or("code de sortie non nul");
-        return Err(format!(
+        let msg = format!(
             "DeepFilterNet : modele non telechargeable ({}) — le blend sera indisponible",
             last.trim()
-        ));
+        );
+        let _ = std::fs::write(cache.join("FAILED"), &msg);
+        return Err(msg);
     }
+    let _ = std::fs::write(cache.join("OK"), b"blend operationnel\n");
+    let _ = std::fs::remove_file(cache.join("FAILED"));
     Ok(())
 }
 
