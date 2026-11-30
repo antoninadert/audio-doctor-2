@@ -1,0 +1,274 @@
+use std::io::{BufRead, BufReader};
+use std::process::Stdio;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, Manager, State};
+
+use crate::env;
+use crate::AppState;
+
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// Délai sans aucune sortie du moteur avant de considérer qu'il est bloqué.
+/// Le clarity front-end (MossFormer2) n'imprime rien pendant plusieurs minutes.
+const STALL_LIMIT: Duration = Duration::from_secs(900);
+
+#[derive(serde::Deserialize, Clone)]
+pub struct EnhanceRequest {
+    pub input: String,
+    pub output: String,
+    pub preset: Option<String>,
+    pub preview: Option<f64>,
+}
+
+#[derive(Serialize, Clone)]
+pub struct Progress {
+    pub pct: u8,
+    pub stage: String,
+    pub line: String,
+}
+
+#[derive(Serialize, Clone)]
+pub struct Done {
+    pub output: String,
+}
+
+/// Ecrit le wrapper Python (shims + lancement d'enhance.py).
+fn write_wrapper(path: &std::path::Path) -> Result<(), String> {
+    let body = r#"import os
+import runpy
+import subprocess
+import sys
+import types
+
+# 1. `resource` is Unix-only: inject a no-op so `import resource` succeeds.
+if "resource" not in sys.modules:
+    _m = types.ModuleType("resource")
+
+    class _U:
+        ru_maxrss = 0
+
+    _m.getrusage = lambda who: _U()
+    _m.RUSAGE_SELF = 0
+    sys.modules["resource"] = _m
+
+# 2. Optional stages (clarity front-end, DeepFilterNet blend) can fail on a
+#    partial install. enhance.py uses check=True, which aborts the whole run.
+#    We tolerate failures for those two helpers so the rest of the chain runs.
+_orig_run = subprocess.run
+
+
+def _tolerant_run(cmd, *a, **kw):
+    try:
+        return _orig_run(cmd, *a, **kw)
+    except subprocess.CalledProcessError as e:
+        argv = cmd if isinstance(cmd, (list, tuple)) else []
+        joined = " ".join(str(x) for x in argv).lower()
+        if "deepfilter" in joined or "cv_runner" in joined:
+            print(
+                "note: optional stage failed (%s), continuing without it"
+                % os.path.basename(str(argv[0])) if argv else "note: optional stage failed",
+                flush=True,
+            )
+            return subprocess.CompletedProcess(argv, 0)
+        raise
+
+
+subprocess.run = _tolerant_run
+
+_here = os.path.dirname(os.path.abspath(__file__))
+sys.argv = [os.path.join(_here, "enhance.py")] + sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"#;
+    std::fs::write(path, body).map_err(|e| format!("ecriture wrapper : {e}"))
+}
+
+fn apply_no_window(c: &mut std::process::Command) {
+    #[cfg(windows)]
+    c.creation_flags(CREATE_NO_WINDOW);
+    #[cfg(not(windows))]
+    let _ = c;
+}
+
+fn build_command(req: &EnhanceRequest) -> Result<std::process::Command, String> {
+    use std::process::Command;
+
+    let root = env::require_root()?;
+
+    // Sous Windows, on invoque le Python du venv directement : le lanceur
+    // `enhance` est un script shell POSIX, inutilisable tel quel.
+    // Le wrapper injecte les shims manquants (resource) avant enhance.py.
+    // On le (re)cree ici si besoin : ainsi le rendu fonctionne meme si
+    // l'installation n'a pas eu le temps de l'ecrire.
+    // Correctifs appliques a CHAQUE rendu, pas seulement a l'installation :
+    // ainsi un utilisateur qui ne relance pas le setup beneficie quand meme des
+    // derniers correctifs (chemins Windows, deepspeed, resource, blend).
+    crate::installer::patch_enhance_py(&root)?;
+    crate::installer::fix_hparams_yaml(&root)?;
+    crate::installer::write_deepspeed_stub(&root)?;
+    crate::installer::write_resource_shim(&root)?;
+
+    // Toujours reecrire : le contenu du wrapper evolue avec les correctifs.
+    let wrapper = root.join("_hermes_run.py");
+    write_wrapper(&wrapper)?;
+
+    let mut cmd = if cfg!(windows) {
+        let py = root.join(".venv").join("Scripts").join("python.exe");
+        if !py.exists() {
+            return Err("Python local absent (relance l'installation).".into());
+        }
+        let mut c = Command::new(py);
+        apply_no_window(&mut c);
+        c.arg(&wrapper);
+        c
+    } else {
+        let mut c = Command::new(root.join("enhance"));
+        c.arg(&wrapper);
+        c
+    };
+
+    cmd.arg(&req.input).arg(&req.output);
+    // Force le device CPU : `auto` n'est pas un device torch et la version
+    // publiee le passe brut a load_enhancer (RuntimeError). On ne depend plus
+    // d'un correctif applique a enhance.py.
+    cmd.arg("--device").arg("cpu");
+    if let Some(p) = &req.preset {
+        cmd.arg("--preset").arg(p);
+    }
+    if let Some(sec) = req.preview {
+        if sec > 0.0 {
+            cmd.arg("--preview").arg(format!("{sec}"));
+        }
+    }
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    Ok(cmd)
+}
+
+/// Déduit un pourcentage et une étape lisibles de la sortie du moteur.
+fn interpret(line: &str) -> Option<(u8, String)> {
+    if let Some(rest) = line.strip_prefix("[chunk ") {
+        let head = rest.split(']').next().unwrap_or("");
+        let pct = head
+            .split_whitespace()
+            .nth(1)
+            .and_then(|s| s.strip_suffix('%'))
+            .and_then(|s| s.parse::<u8>().ok());
+        return pct.map(|p| (p.min(99), format!("Chunk {head}")));
+    }
+    if line.starts_with("clarity front-end") {
+        return Some((2, "Clarté (MossFormer2)".into()));
+    }
+    if line.starts_with("loading model") {
+        return Some((5, "Chargement du modèle".into()));
+    }
+    if line.starts_with("model loaded") {
+        return Some((8, "Modèle chargé".into()));
+    }
+    if line.starts_with("blending") {
+        return Some((92, "Mélange de texture".into()));
+    }
+    if line.starts_with("wrote:") {
+        return Some((100, "Terminé".into()));
+    }
+    None
+}
+
+#[tauri::command]
+pub async fn enhance(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: String,
+    output: String,
+    preset: Option<String>,
+    preview: Option<f64>,
+) -> Result<String, String> {
+    let req = EnhanceRequest { input, output, preset, preview };
+    state.cancelled.store(false, Ordering::SeqCst);
+
+    let app2 = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut child = build_command(&req)?
+            .spawn()
+            .map_err(|e| format!("Impossible de lancer CrispVoice : {e}"))?;
+
+        let stdout = child.stdout.take().ok_or("pas de stdout")?;
+        let stderr = child.stderr.take().ok_or("pas de stderr")?;
+
+        // stderr est remonté dans le journal : le moteur y écrit ses erreurs.
+        let app_err = app2.clone();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stderr).lines().flatten() {
+                let _ = app_err.emit(
+                    "enhance-progress",
+                    Progress { pct: 0, stage: "Moteur".into(), line },
+                );
+            }
+        });
+
+        // Drapeau réellement partagé avec `cancel_enhance` (via AppState).
+        let flag = app2.state::<AppState>().cancelled.clone();
+
+        // Lecture du stdout dans un thread + recv_timeout : permet de détecter un
+        // moteur muet (clarity) et de ne pas rester bloqué à 2 % indéfiniment.
+        let (tx, rx) = std::sync::mpsc::channel::<String>();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines() {
+                if tx.send(line.unwrap_or_default()).is_err() {
+                    break;
+                }
+            }
+        });
+
+        loop {
+            match rx.recv_timeout(STALL_LIMIT) {
+                Ok(l) => {
+                    if flag.load(Ordering::SeqCst) {
+                        let _ = child.kill();
+                        return Err("Annulé".into());
+                    }
+                    if l.is_empty() {
+                        continue;
+                    }
+                    if let Some((pct, stage)) = interpret(&l) {
+                        let _ = app2.emit("enhance-progress", Progress { pct, stage, line: l });
+                    } else {
+                        let _ = app2.emit(
+                            "enhance-progress",
+                            Progress { pct: 0, stage: String::new(), line: l },
+                        );
+                    }
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    let _ = child.kill();
+                    return Err(format!(
+                        "Le moteur n'a rien produit pendant {} min (blocage probable du \
+                         clarity front-end). Réessaie avec un aperçu court.",
+                        STALL_LIMIT.as_secs() / 60
+                    ));
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        }
+
+        let status = child.wait().map_err(|e| e.to_string())?;
+        if status.success() {
+            let _ = app2.emit("enhance-done", Done { output: req.output.clone() });
+            Ok(req.output.clone())
+        } else {
+            Err("CrispVoice a échoué (voir le journal).".into())
+        }
+    })
+    .await
+    .map_err(|e| format!("Tâche interrompue : {e}"))?
+}
+
+#[tauri::command]
+pub fn cancel_enhance(state: State<AppState>) {
+    state.cancelled.store(true, Ordering::SeqCst);
+}

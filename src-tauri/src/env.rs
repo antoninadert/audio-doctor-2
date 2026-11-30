@@ -1,0 +1,155 @@
+//! Détection de l'environnement CrispVoice.
+//!
+//! Le wrapper ne remplace pas la pipeline : il vérifie que tout est en place
+//! (Python local, modèle, ffmpeg) et remonte un état lisible à l'UI.
+
+use serde::Serialize;
+use std::path::Path;
+use std::process::Command;
+
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// URL du dépôt, utilisée par l'installation intégrée.
+pub const REPO_URL: &str = "https://github.com/Francium-Tech/CrispVoice.git";
+
+#[derive(Serialize, Clone)]
+pub struct Environment {
+    /// Racine du clone CrispVoice.
+    pub root: String,
+    /// Le dossier existe.
+    pub root_exists: bool,
+    /// `enhance` (le lanceur) est présent.
+    pub launcher: bool,
+    /// L'interpréteur Python local existe.
+    pub python: bool,
+    /// Les poids du modèle sont téléchargés.
+    pub model_ready: bool,
+    /// ffmpeg est utilisable (via imageio-ffmpeg dans le venv).
+    pub ffmpeg_ready: bool,
+    /// `git` est disponible (requis pour l'installation).
+    pub git_ready: bool,
+    /// `bash` est disponible (requis pour setup.sh sous Windows).
+    pub bash_ready: bool,
+    /// Message d'aide si quelque chose manque.
+    pub hint: String,
+}
+
+fn cmd_no_window(program: &str) -> Command {
+    let mut c = Command::new(program);
+    #[cfg(windows)]
+    c.creation_flags(CREATE_NO_WINDOW);
+    c
+}
+
+fn has(program: &str) -> bool {
+    cmd_no_window(program)
+        .arg("--version")
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+}
+
+/// Racine du projet CrispVoice.
+///
+/// Ordre de résolution :
+/// 1. `CRISPVOICE_HOME` (usage portable / tests)
+/// 2. `CrispVoice/` à côté de l'exe s'il existe déjà
+/// 3. `CrispVoice/` dans le dossier de travail courant (créé par l'install)
+pub fn root() -> std::path::PathBuf {
+    if let Ok(v) = std::env::var("CRISPVOICE_HOME") {
+        if !v.is_empty() {
+            return std::path::PathBuf::from(v);
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let bundled = dir.join("CrispVoice");
+            if bundled.join("enhance.py").exists() {
+                return bundled;
+            }
+        }
+    }
+    std::path::PathBuf::from("CrispVoice")
+}
+
+#[tauri::command]
+pub fn check_env() -> Environment {
+    check_environment()
+}
+
+pub fn check_environment() -> Environment {
+    let root = root();
+    let root_exists = root.exists();
+    let launcher = root.join("enhance").exists() || root.join("enhance.py").exists();
+    let python = root.join(".venv").join("bin").join("python").exists()
+        || root.join(".venv").join("Scripts").join("python.exe").exists();
+    let model_ready = root.join("models").join("enhancer_stage2").exists();
+    let git_ready = has("git");
+    let bash_ready = has("bash");
+
+    // ffmpeg : imageio-ffmpeg est embarqué dans le venv CrispVoice.
+    let ffmpeg_ready = python && {
+        let py = if root.join(".venv").join("bin").join("python").exists() {
+            root.join(".venv").join("bin").join("python")
+        } else {
+            root.join(".venv").join("Scripts").join("python.exe")
+        };
+        cmd_no_window(&py.to_string_lossy())
+            .args(["-c", "import imageio_ffmpeg;print(imageio_ffmpeg.get_ffmpeg_exe())"])
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false)
+    };
+
+    let hint = if !root_exists {
+        "CrispVoice absent : clique sur « Installer CrispVoice » pour le télécharger.".to_string()
+    } else if !launcher {
+        "Dossier CrispVoice incomplet. Relance l'installation.".to_string()
+    } else if !python {
+        "Environnement Python absent. Lance ./setup.sh dans le dossier CrispVoice.".to_string()
+    } else if !model_ready {
+        "Poids du modèle absents. Télécharge-les (~900 Mo) via ./setup.sh.".to_string()
+    } else if !ffmpeg_ready {
+        "ffmpeg indisponible dans le venv. Relance ./setup.sh.".to_string()
+    } else {
+        "Prêt.".to_string()
+    };
+
+    Environment {
+        root: root.to_string_lossy().to_string(),
+        root_exists,
+        launcher,
+        python,
+        model_ready,
+        ffmpeg_ready,
+        git_ready,
+        bash_ready,
+        hint,
+    }
+}
+
+/// Racine pour l'installation : tolère un dossier absent (il sera créé).
+pub fn root_for_setup() -> std::path::PathBuf {
+    root()
+}
+
+/// Vérifie que le clone est utilisable (dossier + enhance.py).
+pub fn require_root() -> Result<std::path::PathBuf, String> {
+    let r = root();
+    if !r.exists() {
+        return Err(format!("Dossier CrispVoice introuvable : {}", r.display()));
+    }
+    if !r.join("enhance.py").exists() {
+        return Err("enhance.py absent du dossier CrispVoice.".into());
+    }
+    Ok(r)
+}
+
+#[allow(dead_code)]
+fn is_file(p: &Path) -> bool {
+    p.is_file()
+}

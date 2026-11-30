@@ -1,0 +1,62 @@
+name: Windows build + smoke test
+
+# Build the Tauri app on real Windows and run the CrispVoice pipeline on a
+# short synthetic clip. This is the loop that catches Windows-only breakage
+# (POSIX paths, Unix-only modules, .exe resolution) without user round-trips.
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install uv
+        run: pip install uv
+
+      - name: npm install
+        run: npm install
+
+      - name: Build Tauri app
+        run: npm run tauri build
+
+      - name: Install CrispVoice (CPU)
+        run: |
+          bash CrispVoice/setup.sh
+        shell: bash
+
+      - name: Generate a 3s test clip
+        run: |
+          ffmpeg -y -f lavfi -i "sine=frequency=440:duration=3" -c:a pcm_s16le test.wav
+        shell: bash
+
+      - name: Run the pipeline (this is the real test)
+        run: |
+          ./src-tauri/target/release/audio-doctor.exe --analyze test.wav
+        shell: bash
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: audio-doctor-windows
+          path: |
+            src-tauri/target/release/*.exe
+            src-tauri/target/release/bundle/**/*.exe
