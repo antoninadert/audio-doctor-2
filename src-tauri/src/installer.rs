@@ -426,10 +426,19 @@ def venv_exe(name: str, binary: str) -> Path:
     // La version publiee passe args.device brut a load_enhancer, ce qui fait
     // echouer `enhancer.to("auto")` :
     //   Expected one of cpu, cuda, ... at start of device string: auto
-    out = out.replace(
-        "enhancer = load_enhancer(RUN_DIR, args.device)",
-        "enhancer = load_enhancer(RUN_DIR, resolve_device(args.device))",
-    );
+    // La version publiee n'a pas forcement `resolve_device` : on ne l'appelle
+    // que s'il existe, sinon on retombe sur un device valide.
+    if out.contains("def resolve_device(") {
+        out = out.replace(
+            "enhancer = load_enhancer(RUN_DIR, args.device)",
+            "enhancer = load_enhancer(RUN_DIR, resolve_device(args.device))",
+        );
+    } else {
+        out = out.replace(
+            "enhancer = load_enhancer(RUN_DIR, args.device)",
+            "enhancer = load_enhancer(RUN_DIR, 'cpu')",
+        );
+    }
     // Variante sans resolve_device defini : on retombe sur cpu.
     out = out.replace(
         "enhancer = load_enhancer(RUN_DIR, args.device)",
