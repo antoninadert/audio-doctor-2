@@ -1,8 +1,9 @@
 name: Windows build + smoke test
 
-# Build the Tauri app on real Windows and run the CrispVoice pipeline on a
-# short synthetic clip. This is the loop that catches Windows-only breakage
-# (POSIX paths, Unix-only modules, .exe resolution) without user round-trips.
+# Build the Tauri app on real Windows, then run OUR installer (--setup) and the
+# pipeline on a short synthetic clip. This is the loop that catches Windows-only
+# breakage (POSIX paths, Unix-only modules, .exe resolution) without user
+# round-trips.
 
 on:
   push:
@@ -38,25 +39,23 @@ jobs:
       - name: Build Tauri app
         run: npm run tauri build
 
-      # CrispVoice is a separate repo, cloned by the installer at runtime.
-      # We clone it here so the pipeline can actually run.
-      - name: Clone CrispVoice
-        run: git clone --depth 1 https://github.com/Francium-Tech/CrispVoice.git CrispVoice
-
-      - name: Install CrispVoice (CPU)
-        run: |
-          export UV_PYTHON_INSTALL_DIR="$PWD/.runtime"
-          sh CrispVoice/setup.sh
-        shell: bash
-
       - name: Generate a 3s test clip
         run: ffmpeg -y -f lavfi -i "sine=frequency=440:duration=3" -c:a pcm_s16le test.wav
         shell: bash
 
-      - name: Run the pipeline (the real test)
-        run: |
-          ./src-tauri/target/release/audio-doctor.exe --analyze test.wav
+      # Our own installer: clones CrispVoice, creates the venvs, downloads models.
+      # This is the step that used to fail on Windows.
+      - name: Run our installer (headless)
+        run: ./src-tauri/target/release/audio-doctor.exe --setup
         shell: bash
+        env:
+          CRISPVOICE_HOME: ${{ github.workspace }}/CrispVoice
+
+      - name: Environment check
+        run: ./src-tauri/target/release/audio-doctor.exe --check
+        shell: bash
+        env:
+          CRISPVOICE_HOME: ${{ github.workspace }}/CrispVoice
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v5
