@@ -1,9 +1,9 @@
 name: Windows build + smoke test
 
-# Build the Tauri app on real Windows, then run OUR installer (--setup) and the
-# pipeline on a short synthetic clip. This is the loop that catches Windows-only
-# breakage (POSIX paths, Unix-only modules, .exe resolution) without user
-# round-trips.
+# Build the Tauri app on real Windows, run OUR installer (--setup), then run the
+# real CrispVoice pipeline on a bundled 4s clip. This is the loop that catches
+# Windows-only breakage (POSIX paths, Unix-only modules, .exe resolution) without
+# user round-trips.
 
 on:
   push:
@@ -40,9 +40,7 @@ jobs:
         run: npm run tauri build
 
       # Our own installer: clones CrispVoice, creates the venvs, downloads models.
-      # This is the step that used to fail on Windows.
-      # `tauri build` puts the binary in target/release/<productName>.exe
-      # (not <package>.exe), so resolve it dynamically.
+      # `tauri build` names the binary after productName, so resolve it dynamically.
       - name: Run our installer (headless)
         run: |
           EXE=$(find src-tauri/target/release -maxdepth 1 -name "*.exe" | head -1)
@@ -60,10 +58,24 @@ jobs:
         env:
           CRISPVOICE_HOME: ${{ github.workspace }}/CrispVoice
 
+      # The real test: run the actual CrispVoice pipeline end to end.
+      - name: Run the real pipeline
+        run: |
+          cd CrispVoice
+          ./.venv/Scripts/python.exe enhance.py ../ci-assets/sample.wav ../out.mp3 --preview 4 --device cpu
+        shell: bash
+
+      - name: Verify the output
+        run: |
+          test -f out.mp3 || { echo "no output produced"; exit 1; }
+          ls -lh out.mp3
+          echo "output OK"
+        shell: bash
+
       - name: Upload artifacts
         uses: actions/upload-artifact@v5
         with:
           name: audio-doctor-windows
           path: |
             src-tauri/target/release/*.exe
-            src-tauri/target/release/bundle/**/*.exe
+            out.mp3

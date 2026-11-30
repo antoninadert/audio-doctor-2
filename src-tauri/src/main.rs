@@ -25,5 +25,22 @@ fn main() {
         }
         return;
     }
+    // Mode headless : `audio-doctor-2 --render <in> [out]` lance la restauration
+    // reelle (memes etapes que l'UI) pour les tests CI.
+    if args.len() >= 3 && args[1] == "--render" {
+        let input = args[2].clone();
+        let output = args
+            .get(3)
+            .cloned()
+            .unwrap_or_else(|| input.replace(".wav", "_studio.wav"));
+        match audio_doctor2_lib::engine::render_headless(&input, &output) {
+            Ok(o) => println!("OK: {o}"),
+            Err(e) => {
+                eprintln!("ERREUR: {e}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
     audio_doctor2_lib::run()
 }

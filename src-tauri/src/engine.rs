@@ -1,5 +1,5 @@
 use std::io::{BufRead, BufReader};
-use std::process::Stdio;
+use std::process::{Command, Stdio};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
@@ -266,6 +266,50 @@ pub async fn enhance(
     })
     .await
     .map_err(|e| format!("Tâche interrompue : {e}"))?
+}
+
+/// Rendu headless (sans Tauri) : lance la restauration et renvoie le chemin.
+///
+/// Utilise par `--render` dans main.rs, donc testable en CI sans interface.
+pub fn render_headless(input: &str, output: &str) -> Result<String, String> {
+    let root = env::require_root()?;
+    crate::installer::patch_enhance_py(&root)?;
+    crate::installer::fix_hparams_yaml(&root)?;
+    crate::installer::write_deepspeed_stub(&root)?;
+    crate::installer::write_resource_shim(&root)?;
+    let wrapper = root.join("_hermes_run.py");
+    write_wrapper(&wrapper)?;
+
+    let mut cmd = if cfg!(windows) {
+        let py = root.join(".venv").join("Scripts").join("python.exe");
+        if !py.exists() {
+            return Err("Python local absent (relance l'installation).".into());
+        }
+        let mut c = Command::new(py);
+        apply_no_window(&mut c);
+        c.arg(&wrapper);
+        c
+    } else {
+        let mut c = Command::new(root.join("enhance"));
+        c.arg(&wrapper);
+        c
+    };
+
+    cmd.arg(input)
+        .arg(output)
+        .arg("--device")
+        .arg("cpu")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    let out = cmd.output().map_err(|e| format!("spawn: {e}"))?;
+    let _ = String::from_utf8_lossy(&out.stdout);
+    let _ = String::from_utf8_lossy(&out.stderr);
+    if out.status.success() {
+        Ok(output.to_string())
+    } else {
+        Err("le rendu a echoue".into())
+    }
 }
 
 #[tauri::command]
