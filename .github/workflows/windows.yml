@@ -64,8 +64,30 @@ jobs:
         run: |
           cd CrispVoice
           PY=./.venv/Scripts/python.exe
-          test -f "$PY" || { echo "no venv python"; ls .venv/Scripts 2>/dev/null | head; exit 1; }
-          "$PY" _hermes_run.py ../ci-assets/sample.wav ../out.mp3 --preview 4 --device cpu
+          if [ ! -f "$PY" ]; then
+            echo "STEP_FAIL=no_venv_python"
+            ls .venv/Scripts 2>/dev/null | head
+            exit 1
+          fi
+          if [ ! -f _hermes_run.py ]; then
+            echo "STEP_FAIL=no_wrapper"
+            ls | head
+            exit 1
+          fi
+          set +e
+          "$PY" _hermes_run.py ../ci-assets/sample.wav ../out.mp3 --preview 4 --device cpu 2>&1 | tail -25
+          RC=${PIPESTATUS[0]}
+          set -e
+          if [ "$RC" != "0" ]; then
+            echo "STEP_FAIL=pipeline_rc_$RC"
+            exit "$RC"
+          fi
+          if [ ! -f ../out.mp3 ]; then
+            echo "STEP_FAIL=no_output"
+            exit 1
+          fi
+          echo "STEP_OK=output_produced"
+          ls -lh ../out.mp3
         shell: bash
 
       - name: Verify the output
