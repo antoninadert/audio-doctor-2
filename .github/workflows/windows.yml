@@ -41,14 +41,21 @@ jobs:
 
       # Our own installer: clones CrispVoice, creates the venvs, downloads models.
       # This is the step that used to fail on Windows.
+      # `tauri build` puts the binary in target/release/<productName>.exe
+      # (not <package>.exe), so resolve it dynamically.
       - name: Run our installer (headless)
-        run: ./src-tauri/target/release/audio-doctor-2.exe --setup
+        run: |
+          EXE=$(find src-tauri/target/release -maxdepth 1 -name "*.exe" | head -1)
+          echo "using: $EXE"
+          "$EXE" --setup
         shell: bash
         env:
           CRISPVOICE_HOME: ${{ github.workspace }}/CrispVoice
 
       - name: Environment check
-        run: ./src-tauri/target/release/audio-doctor-2.exe --check
+        run: |
+          EXE=$(find src-tauri/target/release -maxdepth 1 -name "*.exe" | head -1)
+          "$EXE" --check
         shell: bash
         env:
           CRISPVOICE_HOME: ${{ github.workspace }}/CrispVoice
