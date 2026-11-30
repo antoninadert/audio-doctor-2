@@ -8,15 +8,17 @@ CrispVoice et affiche sa progression.
 
 - Node 18+
 - Rust stable (rustc ≥ 1.90 pour Tauri 2.12)
-- **CrispVoice** cloné et installé (`./setup.sh`, ~9 Go)
 - WebView2 (présent sur Windows 10/11)
+- CrispVoice : instalable depuis l'app (« Installer CrispVoice ») ou
+  `audio-doctor-2 --setup`. Aucun git, aucun bash requis.
 
 ## Lancer
 
 ```bash
 npm install
 npm run tauri dev      # fenêtre + hot reload
-npm run tauri build    # .exe
+npm run tauri build    # .exe (les installeurs msi/nsis en plus)
+npm run tauri build -- --no-bundle   # juste l'exe
 ```
 
 ## Localisation de CrispVoice
@@ -27,14 +29,26 @@ Le wrapper cherche dans cet ordre :
 2. sous-dossier `CrispVoice/` à côté de l'exe (mode portable)
 3. `./CrispVoice` relatif au répertoire de travail
 
-## Mode headless
+## Modes CLI headless
+
+Les mêmes commandes que celles utilisées par la CI (`--no-bundle` puis
+`--setup`, `--analyze`). Utiles pour diagnostiquer une machine sans ouvrir l'UI.
 
 ```bash
-cargo build --manifest-path src-tauri/Cargo.toml
-./src-tauri/target/debug/audio-doctor-2 --check
+audio-doctor-2 --check                  # état de l'environnement (JSON)
+audio-doctor-2 --setup                  # installe CrispVoice sans interface
+audio-doctor-2 --render in.wav out.mp3  # rendu simple
+audio-doctor-2 --analyze in.wav         # rendu + mesures avant/après (JSON)
 ```
 
-Imprime l'état de l'environnement (launcher, Python, modèle, ffmpeg).
+Options de rendu : `--preview <secondes>` (traite seulement le début du fichier),
+`--preset podcast|natural`. `--analyze` accepte `--out <fichier>` et écrit
+`<nom>_studio.mp3` à côté de l'entrée par défaut.
+
+`--analyze` mesure chaque fichier avec les mêmes outils que la pipeline (EBU R128
+via `loudnorm`, crête/RMS via `astats`, durée/codec via `ffprobe` — l'ffprobe
+embarqué dans l'exe) et imprime un rapport JSON : loudness, true peak, LRA,
+crête, RMS, durée, et le gain de loudness appliqué par le mastering.
 
 ## Ce que fait le moteur
 
@@ -43,8 +57,22 @@ sortie `[chunk i/n] xx%` pour la barre de progression, et relaie les erreurs.
 Sous Windows, il appelle directement `.venv/Scripts/python.exe` car le lanceur
 `enhance` est un script shell POSIX.
 
+## Tests
+
+`.github/workflows/windows.yml` construit l'exe sur un vrai runner Windows,
+installe CrispVoice avec notre installeur natif, puis restaure un extrait de
+5 s de voix bruitée (`ci-assets/`, voir son README) et vérifie objectivement que
+le bruit baisse sans toucher au niveau de la voix (`tools/score.py`).
+
+En local, la notation d'un rendu existant :
+
+```bash
+python tools/score.py --reference ci-assets/podcast_clean.wav \
+    --baseline ci-assets/podcast_noisy.wav --require-noise-reduction 4 out.mp3
+```
+
 ## Limites
 
-- Le premier lancement prend ~2 min pour 10 s d'audio (CPU, 6 threads).
+- Le premier lancement prend ~1 min pour 10 s d'audio (CPU, 6 threads).
 - La pipeline CrispVoice est CPU-only par défaut (choix de l'amont, pas du wrapper).
-- Les poids du modèle (~9 Go) ne sont pas inclus : `./setup.sh` les télécharge.
+- Les poids du modèle (~900 Mo) ne sont pas inclus : l'installation les télécharge.

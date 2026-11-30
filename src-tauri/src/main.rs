@@ -1,64 +1,128 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+// Point d'entree : trois modes CLI headless (utilises par la CI et le
+// diagnostic) + l'interface graphique par defaut.
+
+fn usage() -> ! {
+    eprintln!(
+        "Usage :
+  audio-doctor-2                       interface graphique
+  audio-doctor-2 --check               etat de l'environnement (JSON)
+  audio-doctor-2 --setup               installe CrispVoice sans interface
+  audio-doctor-2 --render <in> <out>   rendu headless
+  audio-doctor-2 --analyze <in>        rendu + mesures avant/apres (JSON)
+
+Options de rendu : --preview <s>  --preset podcast|natural"
+    );
+    std::process::exit(2)
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    let sub = args.get(1).map(|s| s.as_str()).unwrap_or("");
 
-    // `audio-doctor-2 --check` : etat de l'environnement.
-    if args.len() == 2 && args[1] == "--check" {
-        let env = audio_doctor2_lib::env::check_environment();
-        println!("{}", serde_json::to_string_pretty(&env).unwrap());
-        return;
+    // Options communes aux modes headless (`--preview 4`, `--preset natural`).
+    let mut preview: Option<f64> = None;
+    let mut preset: Option<String> = None;
+    let mut out: Option<String> = None;
+    let mut positional: Vec<String> = Vec::new();
+    let mut i = 2;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--preview" => {
+                preview = args.get(i + 1).and_then(|s| s.parse().ok());
+                i += 2;
+            }
+            "--preset" => {
+                preset = args.get(i + 1).cloned();
+                i += 2;
+            }
+            "--out" | "-o" => {
+                out = args.get(i + 1).cloned();
+                i += 2;
+            }
+            other => {
+                positional.push(other.to_string());
+                i += 1;
+            }
+        }
     }
 
-    // `audio-doctor-2 --setup` : installe CrispVoice sans interface.
-    if args.len() == 2 && args[1] == "--setup" {
-        match audio_doctor2_lib::installer::run_setup_with(|pct, stage, line| {
-            if stage.is_empty() {
-                println!("{line}");
-            } else {
-                println!("[{pct:3}%] {stage}");
-            }
-        }) {
-            Ok(msg) => println!("OK: {msg}"),
-            Err(e) => {
-                eprintln!("ERREUR: {e}");
-                std::process::exit(1);
-            }
+    match sub {
+        // `--check` : etat de l'environnement.
+        "--check" => {
+            let env = audio_doctor2_lib::env::check_environment();
+            println!("{}", serde_json::to_string_pretty(&env).unwrap());
+            return;
         }
-        return;
-    }
 
-    // `audio-doctor-2 --render <in> <out> [--preview N]` : rendu sans interface.
-    // Meme code que l'UI, pour valider le pipeline en CI.
-    if args.len() >= 4 && args[1] == "--render" {
-        let input = args[2].clone();
-        let output = args[3].clone();
-        let mut preview: Option<f64> = None;
-        let mut preset: Option<String> = None;
-        let mut i = 4;
-        while i < args.len() {
-            match args[i].as_str() {
-                "--preview" => {
-                    i += 1;
-                    preview = args.get(i).and_then(|s| s.parse().ok());
+        // `--setup` : installe CrispVoice sans interface.
+        "--setup" => {
+            match audio_doctor2_lib::installer::run_setup_with(|pct, stage, line| {
+                if stage.is_empty() {
+                    println!("{line}");
+                } else {
+                    println!("[{pct:3}%] {stage}");
                 }
-                "--preset" => {
-                    i += 1;
-                    preset = args.get(i).cloned();
+            }) {
+                Ok(msg) => println!("OK: {msg}"),
+                Err(e) => {
+                    eprintln!("ERREUR: {e}");
+                    std::process::exit(1);
                 }
-                _ => {}
             }
-            i += 1;
+            return;
         }
-        let _ = (preset, preview); // pas encore utilises par le rendu headless
-        match audio_doctor2_lib::engine::render_headless(&input, &output) {
-            Ok(out) => println!("OK: {out}"),
-            Err(e) => {
-                eprintln!("ERREUR: {e}");
-                std::process::exit(1);
+
+        // `--render <in> <out>` : rendu sans interface, meme code que l'UI.
+        "--render" => {
+            if positional.len() < 2 {
+                usage();
             }
+            let (input, output) = (&positional[0], &positional[1]);
+            match audio_doctor2_lib::engine::render_headless(
+                input,
+                output,
+                preset.as_deref(),
+                preview,
+            ) {
+                Ok(o) => println!("OK: {o}"),
+                Err(e) => {
+                    eprintln!("ERREUR: {e}");
+                    std::process::exit(1);
+                }
+            }
+            return;
         }
-        return;
+
+        // `--analyze <in> [--out x.mp3]` : rendu + mesures avant/apres.
+        "--analyze" => {
+            let Some(input) = positional.first() else {
+                usage();
+            };
+            match audio_doctor2_lib::analyze::run(input, out.as_deref(), preset.as_deref(), preview)
+            {
+                Ok(report) => match serde_json::to_string_pretty(&report) {
+                    Ok(j) => println!("{j}"),
+                    Err(e) => {
+                        eprintln!("ERREUR: {e}");
+                        std::process::exit(1);
+                    }
+                },
+                Err(e) => {
+                    eprintln!("ERREUR: {e}");
+                    std::process::exit(1);
+                }
+            }
+            return;
+        }
+
+        "" => {}
+        "--help" | "-h" => usage(),
+        other => {
+            eprintln!("argument inconnu : {other}");
+            usage();
+        }
     }
 
     audio_doctor2_lib::run()

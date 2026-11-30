@@ -1,9 +1,12 @@
-name: Windows build + smoke test
+name: Windows build + real pipeline test
 
-# Build the Tauri app on real Windows, run OUR installer (--setup), then run the
-# real CrispVoice pipeline on a bundled 4s clip. This is the loop that catches
-# Windows-only breakage (POSIX paths, Unix-only modules, .exe resolution) without
-# user round-trips.
+# Build the app on real Windows, install CrispVoice with OUR installer (no
+# shell, no git, no setup.sh), then run the actual restoration on a 5 s noisy
+# podcast clip and score it against the clean reference.
+#
+# The point is a single loop that fails on Windows-only breakage (POSIX paths,
+# Unix-only modules, .exe resolution, missing optional stages) and proves the
+# audio actually got better — not just that a file was produced.
 
 on:
   push:
@@ -11,10 +14,17 @@ on:
   pull_request:
   workflow_dispatch:
 
+env:
+  CRISPVOICE_HOME: ${{ github.workspace }}/CrispVoice
+
+defaults:
+  run:
+    shell: bash
+
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v5
 
@@ -30,102 +40,72 @@ jobs:
         with:
           workspaces: src-tauri
 
-      - name: Install uv
-        run: python -m pip install uv
-
       - name: npm install
         run: npm install
 
-      - name: Build Tauri app
-        run: npm run tauri build
+      # --no-bundle : on veut l'exe (l'artefact qu'on distribue et qu'on teste),
+      # pas les installeurs msi/nsis qui n'ajoutent rien au test.
+      - name: Build the app
+        run: npm run tauri build -- --no-bundle
 
-      # Our own installer: clones CrispVoice, creates the venvs, downloads models.
-      # `tauri build` names the binary after productName, so resolve it dynamically.
-      - name: Run our installer (headless)
+      - name: Locate the exe
+        id: exe
         run: |
           EXE=$(find src-tauri/target/release -maxdepth 1 -name "*.exe" | head -1)
+          if [ -z "$EXE" ]; then echo "STEP_FAIL=no_exe"; ls -la src-tauri/target/release | head; exit 1; fi
+          echo "exe=$EXE" >> "$GITHUB_OUTPUT"
           echo "using: $EXE"
-          "$EXE" --setup
-        shell: bash
-        env:
-          CRISPVOICE_HOME: ${{ github.workspace }}/CrispVoice
+          ls -lh "$EXE"
+
+      # Our own installer: downloads the repo zip, creates the three venvs with
+      # the embedded uv, then fetches both model checkpoints.
+      - name: Install CrispVoice (headless)
+        run: |
+          "${{ steps.exe.outputs.exe }}" --setup
+          echo "STEP_OK=setup"
 
       - name: Environment check
         run: |
-          EXE=$(find src-tauri/target/release -maxdepth 1 -name "*.exe" | head -1)
-          "$EXE" --check
-        shell: bash
-        env:
-          CRISPVOICE_HOME: ${{ github.workspace }}/CrispVoice
+          "${{ steps.exe.outputs.exe }}" --check | tee env.json
+          grep -q '"model_ready": true' env.json || { echo "STEP_FAIL=model_missing"; exit 1; }
+          grep -q '"python": true' env.json || { echo "STEP_FAIL=python_missing"; exit 1; }
+          echo "STEP_OK=env_ready"
 
-      # The real test: run the actual CrispVoice pipeline end to end.
-      # The wrapper script adds the Windows shims (resource, deepspeed, paths).
-      - name: Run the real pipeline
+      # The real test: restoration + objective before/after measurements, on a
+      # 5 s excerpt of speech with café-grade background noise (see
+      # ci-assets/README.md for how the clip is built).
+      - name: Run the pipeline on the noisy clip
         run: |
-          cd CrispVoice
-          PY=./.venv/Scripts/python.exe
-          if [ ! -f "$PY" ]; then
-            echo "STEP_FAIL=no_venv_python"
-            ls .venv/Scripts 2>/dev/null | head
-            exit 1
-          fi
-          if [ ! -f _hermes_run.py ]; then
-            echo "STEP_FAIL=no_wrapper"
-            ls | head
-            exit 1
-          fi
-          set +e
-          "$PY" _hermes_run.py ../ci-assets/sample.wav ../out.mp3 --preview 4 --device cpu 2>&1 | tail -25
-          RC=${PIPESTATUS[0]}
-          set -e
-          if [ "$RC" != "0" ]; then
-            echo "STEP_FAIL=pipeline_rc_$RC"
-            exit "$RC"
-          fi
-          if [ ! -f ../out.mp3 ]; then
-            echo "STEP_FAIL=no_output"
-            exit 1
-          fi
-          echo "STEP_OK=output_produced"
-          ls -lh ../out.mp3
-        shell: bash
+          "${{ steps.exe.outputs.exe }}" --analyze ci-assets/podcast_noisy.wav --out out.mp3 \
+            | tee analyze.json
+          test -s out.mp3 || { echo "STEP_FAIL=no_output"; exit 1; }
+          echo "STEP_OK=rendered"
 
-      - name: Verify the output
+      # Score against the untouched clean speech. SI-SDR is scale invariant, so
+      # mastering (EQ, compression, -19 LUFS) doesn't count against the result:
+      # what matters is that the output is measurably closer to the reference
+      # than the noisy input was.
+      - name: Score the restoration
         run: |
-          test -f out.mp3 || { echo "no output produced"; exit 1; }
-          ls -lh out.mp3
-          echo "output OK"
-        shell: bash
+          PY="$CRISPVOICE_HOME/.venv/Scripts/python.exe"
+          test -x "$PY" || { echo "STEP_FAIL=no_venv_python"; exit 1; }
+          "$PY" tools/score.py \
+            --reference ci-assets/podcast_clean.wav \
+            --baseline ci-assets/podcast_noisy.wav \
+            --require-noise-reduction 4 \
+            out.mp3 | tee score.json
+          echo "STEP_OK=improved"
 
-      # Real render: the whole point. Runs the pipeline on a 4s clip and fails
-      # if the output file is missing or empty.
-      - name: Run the real render
-        run: |
-          EXE=$(find src-tauri/target/release -maxdepth 1 -name "*.exe" | head -1)
-          OUT="$PWD/rendered.mp3"
-          "$EXE" --render ci-assets/sample.wav "$OUT" --preview 4
-          test -s "$OUT" || { echo "render produced no output"; exit 1; }
-          ls -lh "$OUT"
-        shell: bash
-        env:
-          CRISPVOICE_HOME: ${{ github.workspace }}/CrispVoice
-
-      # Real render: the actual CrispVoice pipeline on a 4s clip.
-      # This is the step that catches every Windows-only breakage we hit
-      # (POSIX paths, Unix-only modules, .exe resolution, optional stages).
-      - name: Render a real file (the actual test)
-        run: |
-          EXE=$(find src-tauri/target/release -maxdepth 1 -name "*.exe" | head -1)
-          "$EXE" --render tests/fixtures/sample.wav out.wav
-          ls -la out.wav
-        shell: bash
-        env:
-          CRISPVOICE_HOME: ${{ github.workspace }}/CrispVoice
-
-      - name: Upload artifacts
+      - name: Upload the exe, the audio and the reports
+        if: always()
         uses: actions/upload-artifact@v5
         with:
           name: audio-doctor-windows
           path: |
             src-tauri/target/release/*.exe
             out.mp3
+            analyze.json
+            score.json
+            env.json
+          if-no-files-found: warn
+          retention-days: 14

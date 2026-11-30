@@ -1,6 +1,7 @@
 use std::io::{BufRead, BufReader};
 use std::process::{Command, Stdio};
 use std::sync::atomic::Ordering;
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde::Serialize;
@@ -270,8 +271,15 @@ pub async fn enhance(
 
 /// Rendu headless (sans Tauri) : lance la restauration et renvoie le chemin.
 ///
-/// Utilise par `--render` dans main.rs, donc testable en CI sans interface.
-pub fn render_headless(input: &str, output: &str) -> Result<String, String> {
+/// Utilise par `--render` et `--analyze` dans main.rs, donc testable en CI sans
+/// interface. La sortie du moteur est relayee en direct (les longs rendus sont
+/// muets pendant plusieurs minutes : sans ca, un echec en CI est illisible).
+pub fn render_headless(
+    input: &str,
+    output: &str,
+    preset: Option<&str>,
+    preview: Option<f64>,
+) -> Result<String, String> {
     let root = env::require_root()?;
     crate::installer::patch_enhance_py(&root)?;
     crate::installer::fix_hparams_yaml(&root)?;
@@ -294,21 +302,53 @@ pub fn render_headless(input: &str, output: &str) -> Result<String, String> {
     let mut cmd = Command::new(py);
     apply_no_window(&mut cmd);
     cmd.arg(&wrapper);
+    cmd.arg(input).arg(output).arg("--device").arg("cpu");
+    if let Some(p) = preset {
+        cmd.arg("--preset").arg(p);
+    }
+    if let Some(sec) = preview {
+        if sec > 0.0 {
+            cmd.arg("--preview").arg(format!("{sec}"));
+        }
+    }
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
 
-    cmd.arg(input)
-        .arg(output)
-        .arg("--device")
-        .arg("cpu")
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    let mut child = cmd.spawn().map_err(|e| format!("spawn: {e}"))?;
 
-    let out = cmd.output().map_err(|e| format!("spawn: {e}"))?;
-    let _ = String::from_utf8_lossy(&out.stdout);
-    let _ = String::from_utf8_lossy(&out.stderr);
-    if out.status.success() {
+    // stderr est journalise ET conserve : c'est la que ffmpeg et torch
+    // ecrivent la cause d'un echec.
+    let tail: Arc<std::sync::Mutex<std::collections::VecDeque<String>>> =
+        Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new()));
+    let tail_for_err = tail.clone();
+    let stderr = child.stderr.take().ok_or("pas de stderr")?;
+    let err_thread = std::thread::spawn(move || {
+        for line in BufReader::new(stderr).lines().flatten() {
+            eprintln!("[engine] {line}");
+            let mut g = tail_for_err.lock().unwrap();
+            g.push_back(line);
+            if g.len() > 60 {
+                g.pop_front();
+            }
+        }
+    });
+
+    if let Some(stdout) = child.stdout.take() {
+        for line in BufReader::new(stdout).lines().flatten() {
+            eprintln!("{line}");
+        }
+    }
+
+    let status = child.wait().map_err(|e| e.to_string())?;
+    let _ = err_thread.join();
+    if status.success() {
         Ok(output.to_string())
     } else {
-        Err("le rendu a echoue".into())
+        let g = tail.lock().map_err(|e| e.to_string())?;
+        Err(format!(
+            "la pipeline a echoue ({}). Dernieres lignes :\n{}",
+            status,
+            g.iter().cloned().collect::<Vec<_>>().join("\n")
+        ))
     }
 }
 
