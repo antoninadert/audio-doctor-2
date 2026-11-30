@@ -42,13 +42,13 @@ jobs:
       # Our own installer: clones CrispVoice, creates the venvs, downloads models.
       # This is the step that used to fail on Windows.
       - name: Run our installer (headless)
-        run: ./src-tauri/target/release/audio-doctor.exe --setup
+        run: ./src-tauri/target/release/audio-doctor-2.exe --setup
         shell: bash
         env:
           CRISPVOICE_HOME: ${{ github.workspace }}/CrispVoice
 
       - name: Environment check
-        run: ./src-tauri/target/release/audio-doctor.exe --check
+        run: ./src-tauri/target/release/audio-doctor-2.exe --check
         shell: bash
         env:
           CRISPVOICE_HOME: ${{ github.workspace }}/CrispVoice
