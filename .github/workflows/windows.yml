@@ -97,6 +97,31 @@ jobs:
           echo "output OK"
         shell: bash
 
+      # Real render: the whole point. Runs the pipeline on a 4s clip and fails
+      # if the output file is missing or empty.
+      - name: Run the real render
+        run: |
+          EXE=$(find src-tauri/target/release -maxdepth 1 -name "*.exe" | head -1)
+          OUT="$PWD/rendered.mp3"
+          "$EXE" --render ci-assets/sample.wav "$OUT" --preview 4
+          test -s "$OUT" || { echo "render produced no output"; exit 1; }
+          ls -lh "$OUT"
+        shell: bash
+        env:
+          CRISPVOICE_HOME: ${{ github.workspace }}/CrispVoice
+
+      # Real render: the actual CrispVoice pipeline on a 4s clip.
+      # This is the step that catches every Windows-only breakage we hit
+      # (POSIX paths, Unix-only modules, .exe resolution, optional stages).
+      - name: Render a real file (the actual test)
+        run: |
+          EXE=$(find src-tauri/target/release -maxdepth 1 -name "*.exe" | head -1)
+          "$EXE" --render tests/fixtures/sample.wav out.wav
+          ls -la out.wav
+        shell: bash
+        env:
+          CRISPVOICE_HOME: ${{ github.workspace }}/CrispVoice
+
       - name: Upload artifacts
         uses: actions/upload-artifact@v5
         with:

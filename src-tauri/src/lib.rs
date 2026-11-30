@@ -2,7 +2,7 @@ pub mod engine;
 pub mod env;
 pub mod installer;
 
-pub use engine::enhance;
+pub use engine::{enhance, render_headless};
 
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;

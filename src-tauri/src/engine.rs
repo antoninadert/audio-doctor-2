@@ -118,20 +118,20 @@ fn build_command(req: &EnhanceRequest) -> Result<std::process::Command, String> 
     let wrapper = root.join("_hermes_run.py");
     write_wrapper(&wrapper)?;
 
-    let mut cmd = if cfg!(windows) {
-        let py = root.join(".venv").join("Scripts").join("python.exe");
-        if !py.exists() {
-            return Err("Python local absent (relance l'installation).".into());
-        }
-        let mut c = Command::new(py);
-        apply_no_window(&mut c);
-        c.arg(&wrapper);
-        c
+    // On appelle toujours le Python du venv avec le wrapper : le lanceur
+    // `enhance` est un script shell qui peut perdre son bit +x (clone, copie,
+    // montage 9p) et n'existe pas sous Windows.
+    let py = if cfg!(windows) {
+        root.join(".venv").join("Scripts").join("python.exe")
     } else {
-        let mut c = Command::new(root.join("enhance"));
-        c.arg(&wrapper);
-        c
+        root.join(".venv").join("bin").join("python")
     };
+    if !py.exists() {
+        return Err("Python local absent (relance l'installation).".into());
+    }
+    let mut cmd = Command::new(py);
+    apply_no_window(&mut cmd);
+    cmd.arg(&wrapper);
 
     cmd.arg(&req.input).arg(&req.output);
     // Force le device CPU : `auto` n'est pas un device torch et la version
@@ -280,20 +280,20 @@ pub fn render_headless(input: &str, output: &str) -> Result<String, String> {
     let wrapper = root.join("_hermes_run.py");
     write_wrapper(&wrapper)?;
 
-    let mut cmd = if cfg!(windows) {
-        let py = root.join(".venv").join("Scripts").join("python.exe");
-        if !py.exists() {
-            return Err("Python local absent (relance l'installation).".into());
-        }
-        let mut c = Command::new(py);
-        apply_no_window(&mut c);
-        c.arg(&wrapper);
-        c
+    // On appelle toujours le Python du venv avec le wrapper : le lanceur
+    // `enhance` est un script shell qui peut perdre son bit +x (clone, copie,
+    // montage 9p) et n'existe pas sous Windows.
+    let py = if cfg!(windows) {
+        root.join(".venv").join("Scripts").join("python.exe")
     } else {
-        let mut c = Command::new(root.join("enhance"));
-        c.arg(&wrapper);
-        c
+        root.join(".venv").join("bin").join("python")
     };
+    if !py.exists() {
+        return Err("Python local absent (relance l'installation).".into());
+    }
+    let mut cmd = Command::new(py);
+    apply_no_window(&mut cmd);
+    cmd.arg(&wrapper);
 
     cmd.arg(input)
         .arg(output)
