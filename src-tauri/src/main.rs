@@ -12,7 +12,8 @@ fn usage() -> ! {
   audio-doctor-2 --render <in> <out>   rendu headless
   audio-doctor-2 --analyze <in>        rendu + mesures avant/apres (JSON)
 
-Options de rendu : --preview <s>  --preset podcast|natural|neutre  --denoise-only  --no-clarity"
+Options de rendu : --preview <s>  --preset chaud|neutre|podcast|natural
+  (defaut : chaud)  --denoise-only  --no-clarity"
     );
     std::process::exit(2)
 }
@@ -90,10 +91,11 @@ fn main() {
                 usage();
             }
             let (input, output) = (&positional[0], &positional[1]);
+            let preset = preset.unwrap_or_else(|| "chaud".to_string());
             match audio_doctor2_lib::engine::render_output(
                 input,
                 output,
-                preset.as_deref(),
+                Some(&preset),
                 preview,
                 denoise_only,
                 no_clarity,
@@ -112,10 +114,11 @@ fn main() {
             let Some(input) = positional.first() else {
                 usage();
             };
+            let preset = preset.unwrap_or_else(|| "chaud".to_string());
             match audio_doctor2_lib::analyze::run(
                 input,
                 out.as_deref(),
-                preset.as_deref(),
+                Some(&preset),
                 preview,
                 denoise_only,
                 no_clarity,

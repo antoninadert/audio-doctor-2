@@ -8,7 +8,7 @@
 
   let file = "";
   let out = "";
-  let preset = "neutre";
+  let preset = "chaud";
   // "full" = restauration generative (stage diffusion), "denoise" = debruitage
   // seul : la voix reelle est preservee, seul le bruit part. Seul mode sur pour
   // une langue non anglaise (le stage diffusion anglicise la parole).

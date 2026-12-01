@@ -141,8 +141,11 @@ déréverbération dédié (WPE multicanal, ou réseau entraîné sur parole
 réverbérante). Activer la clarté n'apporte que 0,6 dB et assombrit le timbre
 (−300 Hz de centroïde) : ce n'est pas le bon levier.
 
-Les valeurs par défaut de l'interface sont désormais la recette validée à
-l'écoute : *Débruitage seul · Clarté désactivée · Preset neutre*.
+Les valeurs par défaut sont la recette validée à l'écoute : *Débruitage seul ·
+Clarté désactivée · **Preset chaud*** (chaleur + anti-réverbération). Tout est
+modifiable : *Preset → Neutre* rend le timbre strictement d'origine, *Podcast /
+Naturel* reviennent à la coloration « produite », et le mode *Restauration
+complète* reste accessible pour les enregistrements bien calibrés.
 
 ## Preset « chaud » : chaleur + anti-réverbération
 
