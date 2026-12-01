@@ -217,6 +217,22 @@ pub async fn enhance(
     };
     state.cancelled.store(false, Ordering::SeqCst);
 
+    // Trace explicite du mode : sans elle, le journal ne permet pas de savoir
+    // si le drapeau est bien arrive jusqu'au moteur (les deux modes affichent
+    // « blending in denoised original »).
+    let _ = app.emit(
+        "enhance-progress",
+        Progress {
+            pct: 0,
+            stage: String::new(),
+            line: if req.denoise_only {
+                "[mode] débruitage seul — aucune re-synthèse".to_string()
+            } else {
+                "[mode] restauration complète — re-synthèse IA".to_string()
+            },
+        },
+    );
+
     let app2 = app.clone();
     let final_for_task = final_output.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -359,6 +375,14 @@ pub fn render_headless(
     if denoise_only {
         cmd.arg("--denoise-only");
     }
+    eprintln!(
+        "[mode] {}",
+        if denoise_only {
+            "débruitage seul (sans diffusion)"
+        } else {
+            "restauration complète (diffusion)"
+        }
+    );
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
 
     let mut child = cmd.spawn().map_err(|e| format!("spawn: {e}"))?;
