@@ -341,6 +341,37 @@ pub async fn enhance(
     .map_err(|e| format!("Tâche interrompue : {e}"))?
 }
 
+
+/// Gain d'entree avant les etages neuronaux.
+///
+/// Ils attendent une source autour de -23 LUFS. Sur un enregistrement tres
+/// faible (mesure sur un fichier reel : -39 LUFS, crete -15 dB), le modele de
+/// diffusion n'a plus aucun point d'appui et **invente des mots** : verifie,
+/// 40 % des mots changent sur ce fichier. On normalise donc le niveau avant
+/// de lancer la pipeline (WAV PCM, sans perte).
+fn prepare_input(input: &str) -> (String, Option<std::path::PathBuf>) {
+    let ffmpeg = crate::audio::best_ffmpeg();
+    let tmp = std::env::temp_dir().join(format!("ad2_norm_{}.wav", std::process::id()));
+    let args: Vec<String> = [
+        "-hide_banner", "-loglevel", "error", "-y", "-i", input,
+        "-af", "loudnorm=I=-23:TP=-2:LRA=11",
+        "-ac", "1", "-ar", "44100", "-c:a", "pcm_s16le",
+        &tmp.to_string_lossy(),
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    let ok = crate::audio::command(&ffmpeg)
+        .args(&args)
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false);
+    if !ok {
+        return (input.to_string(), None);
+    }
+    (tmp.to_string_lossy().to_string(), Some(tmp))
+}
+
 /// Rendu headless (sans Tauri) : lance la restauration et renvoie le chemin.
 ///
 /// Utilise par `--render` et `--analyze` dans main.rs, donc testable en CI sans
@@ -374,10 +405,11 @@ pub fn render_headless(
     if !py.exists() {
         return Err("Python local absent (relance l'installation).".into());
     }
+    let (model_input, norm_tmp) = prepare_input(input);
     let mut cmd = Command::new(py);
     apply_no_window(&mut cmd);
     cmd.arg(&wrapper);
-    cmd.arg(input).arg(output).arg("--device").arg("cpu");
+    cmd.arg(&model_input).arg(output).arg("--device").arg("cpu");
     if let Some(p) = preset {
         cmd.arg("--preset").arg(p);
     }
@@ -429,6 +461,9 @@ pub fn render_headless(
 
     let status = child.wait().map_err(|e| e.to_string())?;
     let _ = err_thread.join();
+    if let Some(t) = norm_tmp {
+        let _ = std::fs::remove_file(t);
+    }
     if status.success() {
         Ok(output.to_string())
     } else {

@@ -116,6 +116,19 @@ Mesuré sur une voix française bruitée (SNR 11 dB), écart de spectre par band
 vs l'original propre, 0 → 16 kHz : **±0,5 dB** (sauf +4,8 dB à 12-16 kHz),
 centroïde +327 Hz, bruit **−28,8 dB**, niveau de voix inchangé (−0,6 dB).
 
+## Niveau d'entrée : la cause du charabia
+
+Les modèles attendent une source autour de **−23 LUFS**. Sur un enregistrement
+très faible (mesuré sur un fichier réel : **−39 LUFS**, crête −15 dB), le modèle
+de diffusion n'a plus aucun point d'appui et **invente des mots** — vérifié sur
+ce fichier : **40 % des mots changent** après traitement, 1,4 % avec un gain
+d'entrée correct.
+
+Le moteur normalise donc l'entrée (`loudnorm I=-23:TP=-2`) dans un WAV PCM sans
+perte avant de lancer la pipeline. Un fichier bien calibré n'est pas modifié de
+façon audible (gain appliqué ≈ 0), un fichier faible est simplement remis à
+niveau.
+
 ## Vidéo : le son change, l'image reste
 
 Le moteur CrispVoice ne produit que de l'audio. Quand tu choisis une sortie
