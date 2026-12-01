@@ -129,6 +129,21 @@ perte avant de lancer la pipeline. Un fichier bien calibré n'est pas modifié d
 façon audible (gain appliqué ≈ 0), un fichier faible est simplement remis à
 niveau.
 
+## L'écho de pièce (réverbération)
+
+Mesuré sur un enregistrement réel : la queue de réverbération (énergie restante
+120-400 ms après chaque fin de mot, relative à la parole) passe de **−18,3 dB**
+à **−30,2 dB** — le débruitage en retire déjà l'essentiel.
+
+Ce qui reste est fait de **réflexions précoces** (le côté « carton » de la
+pièce) : aucun débruiteur ne les enlève, il faudrait un modèle de
+déréverbération dédié (WPE multicanal, ou réseau entraîné sur parole
+réverbérante). Activer la clarté n'apporte que 0,6 dB et assombrit le timbre
+(−300 Hz de centroïde) : ce n'est pas le bon levier.
+
+Les valeurs par défaut de l'interface sont désormais la recette validée à
+l'écoute : *Débruitage seul · Clarté désactivée · Preset neutre*.
+
 ## Vidéo : le son change, l'image reste
 
 Le moteur CrispVoice ne produit que de l'audio. Quand tu choisis une sortie
