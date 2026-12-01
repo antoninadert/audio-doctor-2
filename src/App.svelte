@@ -87,8 +87,8 @@
         output: out,
         preset,
         preview: preview ? Number(preview) : null,
-        denoise_only: mode === "denoise",
-        no_clarity: !clarity,
+        denoiseOnly: mode === "denoise",
+        noClarity: !clarity,
       });
     } catch (e) {
       error = String(e);

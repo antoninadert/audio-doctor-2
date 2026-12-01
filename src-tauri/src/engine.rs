@@ -236,13 +236,15 @@ pub async fn enhance(
             pct: 0,
             stage: String::new(),
             line: format!(
-                "[mode] {} · clarté {}",
+                "[mode] {} · clarté {} · preset {} · gate {:.4}",
                 if req.denoise_only {
                     "débruitage seul — aucune re-synthèse"
                 } else {
                     "restauration complète — re-synthèse IA"
                 },
                 if req.no_clarity { "désactivée" } else { "activée" },
+                req.preset.clone().unwrap_or_else(|| "chaud".into()),
+                gate_threshold(&req.input).unwrap_or(0.035),
             ),
         },
     );
@@ -391,6 +393,7 @@ fn gate_threshold(path: &str) -> Option<f64> {
 fn with_gate(cmd: &mut std::process::Command, path: &str) {
     if let Some(t) = gate_threshold(path) {
         cmd.env("AUDIO_DOCTOR_GATE_THRESHOLD", format!("{t:.4}"));
+        eprintln!("[gate] seuil adaptatif = {t:.4} ({:.1} dB)", 20.0 * t.log10());
     }
 }
 
