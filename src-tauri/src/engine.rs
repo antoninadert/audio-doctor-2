@@ -162,6 +162,7 @@ fn build_command(req: &EnhanceRequest) -> Result<std::process::Command, String> 
     if req.no_clarity {
         cmd.arg("--no-clarity");
     }
+    with_gate(&mut cmd, &req.input);
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
     Ok(cmd)
 }
@@ -249,7 +250,11 @@ pub async fn enhance(
     let app2 = app.clone();
     let final_for_task = final_output.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let mut child = build_command(&req)?
+        // Meme gain d'entree que le CLI : un fichier tres faible fait halluciner
+        // l'etage generatif (mesure : 40 % des mots changes a -39 LUFS).
+        let (model_input, norm_tmp) = prepare_input(&req.input);
+        let req_model = EnhanceRequest { input: model_input, ..req.clone() };
+        let mut child = build_command(&req_model)?
             .spawn()
             .map_err(|e| format!("Impossible de lancer CrispVoice : {e}"))?;
 
@@ -313,6 +318,9 @@ pub async fn enhance(
         }
 
         let status = child.wait().map_err(|e| e.to_string())?;
+        if let Some(t) = norm_tmp {
+            let _ = std::fs::remove_file(t);
+        }
         if status.success() {
             let out = if mux_needed {
                 match crate::mux::remux(&req.input, &req.output, &final_for_task) {
@@ -341,6 +349,50 @@ pub async fn enhance(
     .map_err(|e| format!("Tâche interrompue : {e}"))?
 }
 
+
+
+/// Seuil de gate adaptatif, calcule sur le fichier.
+///
+/// Le plancher de bruit n'est pas une constante d'une machine a l'autre : on
+/// prend le 10e percentile des trames RMS (le fond), on le releve de 8 dB, et
+/// on garde toujours 20 dB de marge sous la parole (90e percentile) pour ne
+/// jamais manger les consonnes faibles. Borne finale : 0,002 a 0,08.
+fn gate_threshold(path: &str) -> Option<f64> {
+    let ffmpeg = crate::audio::best_ffmpeg();
+    let args: Vec<String> = [
+        "-hide_banner", "-nostats", "-i", path,
+        "-af",
+        "astats=metadata=1:reset=1:length=0.05,\
+         ametadata=print:key=lavfi.astats.Overall.RMS_level:file=-",
+        "-f", "null", "-",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    let out = crate::audio::command(&ffmpeg).args(&args).output().ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut v: Vec<f64> = text
+        .lines()
+        .filter_map(|l| l.split('=').nth(1))
+        .filter_map(|s| s.trim().parse::<f64>().ok())
+        .filter(|f| f.is_finite())
+        .collect();
+    if v.len() < 20 {
+        return None;
+    }
+    v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    let floor = v[v.len() / 10];
+    let speech = v[(v.len() * 9) / 10];
+    let thr_db = (floor + 8.0).min(speech - 20.0);
+    Some(10f64.powf(thr_db / 20.0).clamp(0.002, 0.08))
+}
+
+/// Applique le seuil adaptatif (ou le defaut du preset s'il n'est pas mesurable).
+fn with_gate(cmd: &mut std::process::Command, path: &str) {
+    if let Some(t) = gate_threshold(path) {
+        cmd.env("AUDIO_DOCTOR_GATE_THRESHOLD", format!("{t:.4}"));
+    }
+}
 
 /// Gain d'entree avant les etages neuronaux.
 ///
@@ -424,6 +476,7 @@ pub fn render_headless(
     if no_clarity {
         cmd.arg("--no-clarity");
     }
+    with_gate(&mut cmd, &model_input);
     eprintln!(
         "[mode] {}",
         if denoise_only {

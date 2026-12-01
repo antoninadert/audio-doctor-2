@@ -503,7 +503,7 @@ def venv_exe(name: str, binary: str) -> Path:
     if !out.contains("MASTER_PRESETS[\"chaud\"]") {
         out = out.replace(
             "MASTER_PRESETS[\"neutre\"]",
-            "MASTER_PRESETS[\"chaud\"] = (\n    \"agate=threshold=0.035:ratio=2.5:attack=3:release=120:range=0.2,\"\n    \"highpass=f=75,\"\n    \"equalizer=f=190:t=q:w=1.0:g=2.0,\"\n    \"equalizer=f=380:t=q:w=1.2:g=-1.0,\"\n    \"treble=g=-2.5:f=8500,\"\n    \"treble=g=-1.5:f=11000,\"\n    \"deesser,\"\n    \"alimiter=limit=0.95:level=false,\"\n    \"loudnorm=I=-19:TP=-1.5:LRA=20,\"\n    \"aresample=44100\"\n)\n\nMASTER_PRESETS[\"neutre\"]",
+            "MASTER_PRESETS[\"chaud\"] = (\n    \"agate=threshold=%s:ratio=2.5:attack=3:release=120:range=0.2,\" % os.environ.get(\"AUDIO_DOCTOR_GATE_THRESHOLD\", \"0.035\") +\n    \"\"\n    \"highpass=f=75,\"\n    \"equalizer=f=190:t=q:w=1.0:g=2.0,\"\n    \"equalizer=f=380:t=q:w=1.2:g=-1.0,\"\n    \"treble=g=-2.5:f=8500,\"\n    \"treble=g=-1.5:f=11000,\"\n    \"deesser,\"\n    \"alimiter=limit=0.95:level=false,\"\n    \"loudnorm=I=-19:TP=-1.5:LRA=20,\"\n    \"aresample=44100\"\n)\n\nMASTER_PRESETS[\"neutre\"]",
         )
     }
 

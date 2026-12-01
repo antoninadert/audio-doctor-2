@@ -149,8 +149,10 @@ complète* reste accessible pour les enregistrements bien calibrés.
 
 ## Preset « chaud » : chaleur + anti-réverbération
 
-Troisième preset, en DSP pur (aucun modèle) : un **gate** en tête de chaîne
-(réduit la queue de réverbération avant qu'elle ne soit remontée par le reste),
+Troisième preset, en DSP pur (aucun modèle) : un **gate à seuil adaptatif** en tête de chaîne
+(le seuil est calculé par fichier : 10e percentile des trames RMS + 8 dB,
+toujours borné à 20 dB sous la parole, puis 0,002-0,08), réduction de la queue
+de réverbération avant qu'elle ne soit remontée par le reste,
 un léger renfort dans le grave (190 Hz +2 dB), un creux à 380 Hz, et une
 atténuation de l'aigu (9-11 kHz) pour retirer le côté métallique. Pas de
 compresseur : c'est lui qui ramenait la réverbération dans un premier essai.
@@ -160,12 +162,15 @@ Mesuré sur un enregistrement réel (voix + pièce réverbérante) :
 | réglage | queue de réverb | centroïde | mots |
 |---|---|---|---|
 | preset neutre (validé) | −30,2 dB | −191 Hz | 1,4 % |
-| **preset chaud** | **−41,7 dB** | **−536 Hz** | 2,9 % |
+| preset chaud, seuil fixe | −41,7 dB | −536 Hz | 2,9 % |
+| **preset chaud, seuil adaptatif** | **−41,9 dB** | −536 Hz | **1,4 %** |
 | original | −18,3 dB | 0 | — |
 
-Soit **23 dB de queue en moins** qu'à l'origine, une voix nettement plus chaude,
-au prix de ~1,5 % de mots supplémentaires (le gate mord un peu sur les
-consonnes faibles).
+Soit **23 dB de queue en moins** qu'à l'origine et une voix nettement plus
+chaude. Le seuil adaptatif supprime le coût du gate : les mots restent à 1,4 %
+là où un seuil fixe en modifiait 2,9 %. Sur un enregistrement bien nivelé
+(voix française à −17 dB), le seuil descend tout seul et la voix reste sèche
+(−53,9 dB de queue) sans pompage.
 
 ## Vidéo : le son change, l'image reste
 
