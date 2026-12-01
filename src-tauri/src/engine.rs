@@ -26,6 +26,10 @@ pub struct EnhanceRequest {
     pub output: String,
     pub preset: Option<String>,
     pub preview: Option<f64>,
+    /// Saute l'etage generatif (diffusion) : on garde la vraie voix, on ne fait
+    /// que debruiter. Seul mode sur pour une langue non anglaise.
+    #[serde(default)]
+    pub denoise_only: bool,
 }
 
 #[derive(Serialize, Clone)]
@@ -148,6 +152,9 @@ fn build_command(req: &EnhanceRequest) -> Result<std::process::Command, String> 
             cmd.arg("--preview").arg(format!("{sec}"));
         }
     }
+    if req.denoise_only {
+        cmd.arg("--denoise-only");
+    }
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
     Ok(cmd)
 }
@@ -189,6 +196,7 @@ pub async fn enhance(
     output: String,
     preset: Option<String>,
     preview: Option<f64>,
+    denoise_only: Option<bool>,
 ) -> Result<String, String> {
     // Une cible video (mp4/mkv/mov...) n'est pas un format audio : le pipeline
     // ecrit un AAC temporaire, puis on remuxe par-dessus. Sinon la video de
@@ -200,7 +208,13 @@ pub async fn enhance(
     } else {
         final_output.clone()
     };
-    let req = EnhanceRequest { input, output: audio_output.clone(), preset, preview };
+    let req = EnhanceRequest {
+        input,
+        output: audio_output.clone(),
+        preset,
+        preview,
+        denoise_only: denoise_only.unwrap_or(false),
+    };
     state.cancelled.store(false, Ordering::SeqCst);
 
     let app2 = app.clone();
@@ -308,6 +322,7 @@ pub fn render_headless(
     output: &str,
     preset: Option<&str>,
     preview: Option<f64>,
+    denoise_only: bool,
 ) -> Result<String, String> {
     let root = env::require_root()?;
     crate::installer::patch_enhance_py(&root)?;
@@ -340,6 +355,9 @@ pub fn render_headless(
         if sec > 0.0 {
             cmd.arg("--preview").arg(format!("{sec}"));
         }
+    }
+    if denoise_only {
+        cmd.arg("--denoise-only");
     }
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
 
@@ -397,12 +415,13 @@ pub fn render_output(
     output: &str,
     preset: Option<&str>,
     preview: Option<f64>,
+    denoise_only: bool,
 ) -> Result<String, String> {
     if !crate::mux::is_video_container(output) {
-        return render_headless(input, output, preset, preview);
+        return render_headless(input, output, preset, preview, denoise_only);
     }
     let tmp = format!("{output}.audio.m4a");
-    if let Err(e) = render_headless(input, &tmp, preset, preview) {
+    if let Err(e) = render_headless(input, &tmp, preset, preview, denoise_only) {
         let _ = std::fs::remove_file(&tmp);
         return Err(e);
     }

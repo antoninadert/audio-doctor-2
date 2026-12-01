@@ -9,6 +9,10 @@
   let file = "";
   let out = "";
   let preset = "podcast";
+  // "full" = restauration generative (stage diffusion), "denoise" = debruitage
+  // seul : la voix reelle est preservee, seul le bruit part. Seul mode sur pour
+  // une langue non anglaise (le stage diffusion anglicise la parole).
+  let mode = "full";
   let preview = "";
   let running = false;
   let pct = 0;
@@ -82,6 +86,7 @@
         output: out,
         preset,
         preview: preview ? Number(preview) : null,
+        denoise_only: mode === "denoise",
       });
     } catch (e) {
       error = String(e);
@@ -170,6 +175,14 @@
     <div class="card">
       <h2>Réglages</h2>
       <div class="row">
+        <label class="field">Mode
+          <select bind:value={mode} disabled={running}>
+            <option value="full">Restauration complète (IA générative)</option>
+            <option value="denoise">Débruitage seul — voix intacte (fr, de, es…)</option>
+          </select>
+        </label>
+      </div>
+      <div class="row" style="margin-top:12px">
         <label class="field">Preset
           <select bind:value={preset} disabled={running}>
             <option value="podcast">Podcast (chaud, produit)</option>
@@ -183,7 +196,7 @@
       </div>
       <div class="row" style="margin-top:16px">
         <button class="primary" on:click={go} disabled={!file || running || installing || !ready}>
-          {running ? "Restauration…" : "Restaurer la voix"}
+          {running ? "Traitement…" : (mode === "denoise" ? "Débruitage seul" : "Restaurer la voix")}
         </button>
         {#if running}<button class="ghost" on:click={stop}>Annuler</button>{/if}
       </div>

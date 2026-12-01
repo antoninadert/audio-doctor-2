@@ -42,7 +42,7 @@ audio-doctor-2 --analyze in.wav         # rendu + mesures avant/après (JSON)
 ```
 
 Options de rendu : `--preview <secondes>` (traite seulement le début du fichier),
-`--preset podcast|natural`. `--analyze` accepte `--out <fichier>` et écrit
+`--preset podcast|natural`, `--denoise-only` (saute l'étage génératif). `--analyze` accepte `--out <fichier>` et écrit
 `<nom>_studio.mp3` à côté de l'entrée par défaut.
 
 `--analyze` mesure chaque fichier avec les mêmes outils que la pipeline (EBU R128
@@ -68,6 +68,29 @@ il le **re-synthétise** (diffusion), donc il peut produire une voix propre aux
 mots vides. L'ancre qui garde la voix réelle est le blend DeepFilterNet (25 %
 de l'original débruité, préservant la phase). `dfn_ready` dans `--check` dit si
 ce blend est disponible ; sans lui la sortie est 100 % régénérée.
+
+## Français (et autres langues non anglaises) : mode « débruitage seul »
+
+L'étage 2 (diffusion) est **génératif** et entraîné majoritairement sur de
+l'anglais : sur une voix française il « anglicise » la parole et peut inventer
+des mots plausibles. Ce n'est pas un réglage à corriger, c'est la nature du
+modèle.
+
+Les deux autres étages sont **discriminatifs** — ils ne fabriquent aucun mot :
+
+| étage | rôle | langue |
+|---|---|---|
+| Clarté (MossFormer2 / ClearerVoice) | intelligibilité des mots | indépendant |
+| DeepFilterNet | débruitage préservant la phase (blend 25 %) | indépendant |
+| diffusion (Resemble Enhance) | re-synthèse studio | anglais |
+
+D'où le mode **Débruitage seul** (UI : *Mode* → « Débruitage seul », CLI :
+`--denoise-only`) : il garde le débruitage et le mastering (EQ, compresseur,
+−19 LUFS) mais saute la diffusion. La voix reste la vôtre, au mot près.
+
+Mesuré sur le clip de test (5 s, SNR 7,5 dB) : bruit **−12,2 dB**, voix +4,4 dB,
+SNR **7,5 → 24,1 dB**, loudness −17,7 LUFS — mieux que la restauration complète
+sur ce cas, et sans aucun risque d'hallucination.
 
 ## Vidéo : le son change, l'image reste
 

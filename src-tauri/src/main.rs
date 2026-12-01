@@ -12,7 +12,7 @@ fn usage() -> ! {
   audio-doctor-2 --render <in> <out>   rendu headless
   audio-doctor-2 --analyze <in>        rendu + mesures avant/apres (JSON)
 
-Options de rendu : --preview <s>  --preset podcast|natural"
+Options de rendu : --preview <s>  --preset podcast|natural  --denoise-only"
     );
     std::process::exit(2)
 }
@@ -25,6 +25,7 @@ fn main() {
     let mut preview: Option<f64> = None;
     let mut preset: Option<String> = None;
     let mut out: Option<String> = None;
+    let mut denoise_only = false;
     let mut positional: Vec<String> = Vec::new();
     let mut i = 2;
     while i < args.len() {
@@ -36,6 +37,10 @@ fn main() {
             "--preset" => {
                 preset = args.get(i + 1).cloned();
                 i += 2;
+            }
+            "--denoise-only" => {
+                denoise_only = true;
+                i += 1;
             }
             "--out" | "-o" => {
                 out = args.get(i + 1).cloned();
@@ -85,6 +90,7 @@ fn main() {
                 output,
                 preset.as_deref(),
                 preview,
+                denoise_only,
             ) {
                 Ok(o) => println!("OK: {o}"),
                 Err(e) => {
@@ -100,8 +106,13 @@ fn main() {
             let Some(input) = positional.first() else {
                 usage();
             };
-            match audio_doctor2_lib::analyze::run(input, out.as_deref(), preset.as_deref(), preview)
-            {
+            match audio_doctor2_lib::analyze::run(
+                input,
+                out.as_deref(),
+                preset.as_deref(),
+                preview,
+                denoise_only,
+            ) {
                 Ok(report) => match serde_json::to_string_pretty(&report) {
                     Ok(j) => println!("{j}"),
                     Err(e) => {
