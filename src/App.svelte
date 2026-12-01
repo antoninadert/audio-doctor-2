@@ -190,6 +190,7 @@
             <option value="podcast">Podcast (chaud, produit)</option>
             <option value="natural">Naturel (dynamique)</option>
             <option value="neutre">Neutre — aucune coloration</option>
+            <option value="chaud">Chaud — chaleur + anti-réverbération</option>
           </select>
         </label>
         <label class="field">Clarté (MossFormer2)

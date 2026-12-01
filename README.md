@@ -144,6 +144,26 @@ réverbérante). Activer la clarté n'apporte que 0,6 dB et assombrit le timbre
 Les valeurs par défaut de l'interface sont désormais la recette validée à
 l'écoute : *Débruitage seul · Clarté désactivée · Preset neutre*.
 
+## Preset « chaud » : chaleur + anti-réverbération
+
+Troisième preset, en DSP pur (aucun modèle) : un **gate** en tête de chaîne
+(réduit la queue de réverbération avant qu'elle ne soit remontée par le reste),
+un léger renfort dans le grave (190 Hz +2 dB), un creux à 380 Hz, et une
+atténuation de l'aigu (9-11 kHz) pour retirer le côté métallique. Pas de
+compresseur : c'est lui qui ramenait la réverbération dans un premier essai.
+
+Mesuré sur un enregistrement réel (voix + pièce réverbérante) :
+
+| réglage | queue de réverb | centroïde | mots |
+|---|---|---|---|
+| preset neutre (validé) | −30,2 dB | −191 Hz | 1,4 % |
+| **preset chaud** | **−41,7 dB** | **−536 Hz** | 2,9 % |
+| original | −18,3 dB | 0 | — |
+
+Soit **23 dB de queue en moins** qu'à l'origine, une voix nettement plus chaude,
+au prix de ~1,5 % de mots supplémentaires (le gate mord un peu sur les
+consonnes faibles).
+
 ## Vidéo : le son change, l'image reste
 
 Le moteur CrispVoice ne produit que de l'audio. Quand tu choisis une sortie
