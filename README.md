@@ -92,6 +92,30 @@ Mesuré sur le clip de test (5 s, SNR 7,5 dB) : bruit **−12,2 dB**, voix +4,4 
 SNR **7,5 → 24,1 dB**, loudness −17,7 LUFS — mieux que la restauration complète
 sur ce cas, et sans aucun risque d'hallucination.
 
+## Préserver le timbre de la voix
+
+Trois éléments colorent la voix, par ordre d'impact :
+
+| élément | effet sur le timbre | comment le couper |
+|---|---|---|
+| diffusion (Resemble Enhance) | remplit le spectre : **+16 dB au-dessus de 12 kHz** mesuré, centroïde +862 Hz → voix brillante, méconnaissable | `--denoise-only` |
+| clarté (MossFormer2) | restauration neuronale : lisse la voix, peut la « dégraisser » | `--no-clarity` |
+| mastering `podcast` | EQ basses +3,5 dB @160 Hz, air +2,5 dB @9 kHz, compresseur 2:1, `loudnorm LRA=6` | `--preset neutre` |
+
+Le preset **neutre** ne fait que normaliser le niveau (`alimiter` + `loudnorm
+I=-19:LRA=20`), sans EQ ni compression.
+
+Réglage « timbre d'origine » — UI : Mode *Débruitage seul*, Clarté *Désactivée*,
+Preset *Neutre* ; CLI :
+
+```bash
+audio-doctor-2 --render in.wav out.wav --denoise-only --no-clarity --preset neutre
+```
+
+Mesuré sur une voix française bruitée (SNR 11 dB), écart de spectre par bande
+vs l'original propre, 0 → 16 kHz : **±0,5 dB** (sauf +4,8 dB à 12-16 kHz),
+centroïde +327 Hz, bruit **−28,8 dB**, niveau de voix inchangé (−0,6 dB).
+
 ## Vidéo : le son change, l'image reste
 
 Le moteur CrispVoice ne produit que de l'audio. Quand tu choisis une sortie

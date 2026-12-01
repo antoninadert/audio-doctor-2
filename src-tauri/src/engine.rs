@@ -30,6 +30,10 @@ pub struct EnhanceRequest {
     /// que debruiter. Seul mode sur pour une langue non anglaise.
     #[serde(default)]
     pub denoise_only: bool,
+    /// Saute l'etage de clarte (MossFormer2). Modele de restauration : il
+    /// ameliore l'intelligibilite mais peut lisser le timbre.
+    #[serde(default)]
+    pub no_clarity: bool,
 }
 
 #[derive(Serialize, Clone)]
@@ -155,6 +159,9 @@ fn build_command(req: &EnhanceRequest) -> Result<std::process::Command, String> 
     if req.denoise_only {
         cmd.arg("--denoise-only");
     }
+    if req.no_clarity {
+        cmd.arg("--no-clarity");
+    }
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
     Ok(cmd)
 }
@@ -197,6 +204,7 @@ pub async fn enhance(
     preset: Option<String>,
     preview: Option<f64>,
     denoise_only: Option<bool>,
+    no_clarity: Option<bool>,
 ) -> Result<String, String> {
     // Une cible video (mp4/mkv/mov...) n'est pas un format audio : le pipeline
     // ecrit un AAC temporaire, puis on remuxe par-dessus. Sinon la video de
@@ -214,6 +222,7 @@ pub async fn enhance(
         preset,
         preview,
         denoise_only: denoise_only.unwrap_or(false),
+        no_clarity: no_clarity.unwrap_or(false),
     };
     state.cancelled.store(false, Ordering::SeqCst);
 
@@ -225,11 +234,15 @@ pub async fn enhance(
         Progress {
             pct: 0,
             stage: String::new(),
-            line: if req.denoise_only {
-                "[mode] débruitage seul — aucune re-synthèse".to_string()
-            } else {
-                "[mode] restauration complète — re-synthèse IA".to_string()
-            },
+            line: format!(
+                "[mode] {} · clarté {}",
+                if req.denoise_only {
+                    "débruitage seul — aucune re-synthèse"
+                } else {
+                    "restauration complète — re-synthèse IA"
+                },
+                if req.no_clarity { "désactivée" } else { "activée" },
+            ),
         },
     );
 
@@ -339,6 +352,7 @@ pub fn render_headless(
     preset: Option<&str>,
     preview: Option<f64>,
     denoise_only: bool,
+    no_clarity: bool,
 ) -> Result<String, String> {
     let root = env::require_root()?;
     crate::installer::patch_enhance_py(&root)?;
@@ -374,6 +388,9 @@ pub fn render_headless(
     }
     if denoise_only {
         cmd.arg("--denoise-only");
+    }
+    if no_clarity {
+        cmd.arg("--no-clarity");
     }
     eprintln!(
         "[mode] {}",
@@ -440,12 +457,13 @@ pub fn render_output(
     preset: Option<&str>,
     preview: Option<f64>,
     denoise_only: bool,
+    no_clarity: bool,
 ) -> Result<String, String> {
     if !crate::mux::is_video_container(output) {
-        return render_headless(input, output, preset, preview, denoise_only);
+        return render_headless(input, output, preset, preview, denoise_only, no_clarity);
     }
     let tmp = format!("{output}.audio.m4a");
-    if let Err(e) = render_headless(input, &tmp, preset, preview, denoise_only) {
+    if let Err(e) = render_headless(input, &tmp, preset, preview, denoise_only, no_clarity) {
         let _ = std::fs::remove_file(&tmp);
         return Err(e);
     }

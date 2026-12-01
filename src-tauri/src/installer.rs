@@ -486,6 +486,16 @@ def venv_exe(name: str, binary: str) -> Path:
     out48 = outs[-1] if outs else tmp / "dfn_in_DeepFilterNet3.wav""#,
     );
 
+    // 7b. Preset « neutre » : aucune coloration. L'EQ du preset podcast
+    //     (basses +3,5 dB, air +2,5 dB) et la compression changent le timbre ;
+    //     ce preset ne fait que normaliser le niveau.
+    if !out.contains("MASTER_PRESETS[\"neutre\"]") {
+        out = out.replace(
+            "def parse_args():",
+            "MASTER_PRESETS[\"neutre\"] = (\n    \"alimiter=limit=0.95:level=false,\"\n    \"loudnorm=I=-19:TP=-1.5:LRA=20,\"\n    \"aresample=44100\"\n)\n\n\ndef parse_args():",
+        );
+    }
+
     // 8. Blend DeepFilterNet : c'est l'ancre qui garde la voix reelle. Sauter
     //    en silence donne une sortie 100 % regeneree (mots plausibles mais
     //    vides) : on le dit fort dans le journal de l'UI.

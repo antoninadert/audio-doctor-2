@@ -12,7 +12,7 @@ fn usage() -> ! {
   audio-doctor-2 --render <in> <out>   rendu headless
   audio-doctor-2 --analyze <in>        rendu + mesures avant/apres (JSON)
 
-Options de rendu : --preview <s>  --preset podcast|natural  --denoise-only"
+Options de rendu : --preview <s>  --preset podcast|natural|neutre  --denoise-only  --no-clarity"
     );
     std::process::exit(2)
 }
@@ -26,6 +26,7 @@ fn main() {
     let mut preset: Option<String> = None;
     let mut out: Option<String> = None;
     let mut denoise_only = false;
+    let mut no_clarity = false;
     let mut positional: Vec<String> = Vec::new();
     let mut i = 2;
     while i < args.len() {
@@ -40,6 +41,10 @@ fn main() {
             }
             "--denoise-only" => {
                 denoise_only = true;
+                i += 1;
+            }
+            "--no-clarity" => {
+                no_clarity = true;
                 i += 1;
             }
             "--out" | "-o" => {
@@ -91,6 +96,7 @@ fn main() {
                 preset.as_deref(),
                 preview,
                 denoise_only,
+                no_clarity,
             ) {
                 Ok(o) => println!("OK: {o}"),
                 Err(e) => {
@@ -112,6 +118,7 @@ fn main() {
                 preset.as_deref(),
                 preview,
                 denoise_only,
+                no_clarity,
             ) {
                 Ok(report) => match serde_json::to_string_pretty(&report) {
                     Ok(j) => println!("{j}"),

@@ -13,6 +13,7 @@
   // seul : la voix reelle est preservee, seul le bruit part. Seul mode sur pour
   // une langue non anglaise (le stage diffusion anglicise la parole).
   let mode = "full";
+  let clarity = true;
   let preview = "";
   let running = false;
   let pct = 0;
@@ -87,6 +88,7 @@
         preset,
         preview: preview ? Number(preview) : null,
         denoise_only: mode === "denoise",
+        no_clarity: !clarity,
       });
     } catch (e) {
       error = String(e);
@@ -187,6 +189,13 @@
           <select bind:value={preset} disabled={running}>
             <option value="podcast">Podcast (chaud, produit)</option>
             <option value="natural">Naturel (dynamique)</option>
+            <option value="neutre">Neutre — aucune coloration</option>
+          </select>
+        </label>
+        <label class="field">Clarté (MossFormer2)
+          <select bind:value={clarity} disabled={running}>
+            <option value={true}>Activée (intelligibilité)</option>
+            <option value={false}>Désactivée (timbre d'origine)</option>
           </select>
         </label>
         <label class="field">Aperçu

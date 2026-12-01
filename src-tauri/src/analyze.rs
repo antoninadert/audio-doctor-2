@@ -42,6 +42,8 @@ pub struct Report {
     pub preview_s: Option<f64>,
     /// true = etage generatif saute (debrutage seul).
     pub denoise_only: bool,
+    /// true = etage de clarte (MossFormer2) saute.
+    pub no_clarity: bool,
     pub before: Metrics,
     pub after: Metrics,
     /// Gain de loudness appliqué par le mastering (positif = plus fort).
@@ -163,6 +165,7 @@ pub fn run(
     preset: Option<&str>,
     preview: Option<f64>,
     denoise_only: bool,
+    no_clarity: bool,
 ) -> Result<Report, String> {
     let input_path = Path::new(input);
     if !input_path.exists() {
@@ -176,7 +179,7 @@ pub fn run(
     let preset = preset.unwrap_or("podcast").to_string();
 
     let before = measure(&ffmpeg, input_path);
-    engine::render_output(input, &out, Some(&preset), preview, denoise_only)?;
+    engine::render_output(input, &out, Some(&preset), preview, denoise_only, no_clarity)?;
 
     let out_path = Path::new(&out);
     if !out_path.exists() {
@@ -195,6 +198,7 @@ pub fn run(
         preset,
         preview_s: preview,
         denoise_only,
+        no_clarity,
         before,
         after,
         loudness_gain_db,
