@@ -40,6 +40,8 @@ pub struct Report {
     pub output: String,
     pub preset: String,
     pub preview_s: Option<f64>,
+    /// Mode demande : "dfn" (defaut), "denoise" ou "full".
+    pub mode: String,
     /// true = etage generatif saute (debrutage seul).
     pub denoise_only: bool,
     /// true = etage de clarte (MossFormer2) saute.
@@ -166,6 +168,7 @@ pub fn run(
     preview: Option<f64>,
     denoise_only: bool,
     no_clarity: bool,
+    mode: Option<&str>,
 ) -> Result<Report, String> {
     let input_path = Path::new(input);
     if !input_path.exists() {
@@ -179,7 +182,11 @@ pub fn run(
     let preset = preset.unwrap_or("podcast").to_string();
 
     let before = measure(&ffmpeg, input_path);
-    engine::render_output(input, &out, Some(&preset), preview, denoise_only, no_clarity)?;
+    if mode.unwrap_or("dfn") == "dfn" {
+        engine::render_dfn(input, &out, &preset, preview)?;
+    } else {
+        engine::render_output(input, &out, Some(&preset), preview, denoise_only, no_clarity)?;
+    }
 
     let out_path = Path::new(&out);
     if !out_path.exists() {
@@ -197,6 +204,7 @@ pub fn run(
         output: out,
         preset,
         preview_s: preview,
+        mode: mode.unwrap_or("dfn").to_string(),
         denoise_only,
         no_clarity,
         before,

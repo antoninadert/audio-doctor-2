@@ -12,8 +12,8 @@ fn usage() -> ! {
   audio-doctor-2 --render <in> <out>   rendu headless
   audio-doctor-2 --analyze <in>        rendu + mesures avant/apres (JSON)
 
-Options de rendu : --preview <s>  --preset chaud|neutre|podcast|natural
-  (defaut : chaud)  --denoise-only  --no-clarity"
+Options de rendu : --mode dfn|denoise|full (defaut : dfn)
+  --preview <s>  --preset neutre|chaud|presence  --no-clarity"
     );
     std::process::exit(2)
 }
@@ -28,6 +28,8 @@ fn main() {
     let mut out: Option<String> = None;
     let mut denoise_only = false;
     let mut no_clarity = false;
+    // Mode par defaut : DeepFilterNet seul.
+    let mut mode: String = "dfn".to_string();
     let mut positional: Vec<String> = Vec::new();
     let mut i = 2;
     while i < args.len() {
@@ -40,8 +42,13 @@ fn main() {
                 preset = args.get(i + 1).cloned();
                 i += 2;
             }
+            "--mode" => {
+                mode = args.get(i + 1).cloned().unwrap_or_else(|| "dfn".into());
+                i += 2;
+            }
             "--denoise-only" => {
                 denoise_only = true;
+                mode = "denoise".to_string();
                 i += 1;
             }
             "--no-clarity" => {
@@ -91,15 +98,21 @@ fn main() {
                 usage();
             }
             let (input, output) = (&positional[0], &positional[1]);
-            let preset = preset.unwrap_or_else(|| "chaud".to_string());
-            match audio_doctor2_lib::engine::render_output(
-                input,
-                output,
-                Some(&preset),
-                preview,
-                denoise_only,
-                no_clarity,
-            ) {
+            let preset = preset.unwrap_or_else(|| "neutre".to_string());
+            // Mode par defaut : DeepFilterNet seul.
+            let r = if mode == "dfn" {
+                audio_doctor2_lib::engine::render_dfn(input, output, &preset, preview)
+            } else {
+                audio_doctor2_lib::engine::render_output(
+                    input,
+                    output,
+                    Some(&preset),
+                    preview,
+                    denoise_only,
+                    no_clarity,
+                )
+            };
+            match r {
                 Ok(o) => println!("OK: {o}"),
                 Err(e) => {
                     eprintln!("ERREUR: {e}");
@@ -122,6 +135,7 @@ fn main() {
                 preview,
                 denoise_only,
                 no_clarity,
+                Some(&mode),
             ) {
                 Ok(report) => match serde_json::to_string_pretty(&report) {
                     Ok(j) => println!("{j}"),

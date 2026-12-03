@@ -80,6 +80,7 @@ jobs:
         run: |
           "${{ steps.exe.outputs.exe }}" --analyze ci-assets/podcast_noisy.wav --out out.mp3 \
             | tee analyze.json
+          grep -q '"mode": "dfn"' analyze.json || { echo "STEP_FAIL=default_mode_not_dfn"; exit 1; }
           test -s out.mp3 || { echo "STEP_FAIL=no_output"; exit 1; }
           echo "STEP_OK=rendered"
 

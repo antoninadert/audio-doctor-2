@@ -8,7 +8,7 @@
 
   let file = "";
   let out = "";
-  let preset = "chaud";
+  let preset = "neutre";
   // "full" = restauration generative (stage diffusion), "denoise" = debruitage
   // seul : la voix reelle est preservee, seul le bruit part. Seul mode sur pour
   // une langue non anglaise (le stage diffusion anglicise la parole).
@@ -179,18 +179,18 @@
       <div class="row">
         <label class="field">Mode
           <select bind:value={mode} disabled={running}>
-            <option value="full">Restauration complète (IA générative)</option>
-            <option value="denoise">Débruitage seul — voix intacte (fr, de, es…)</option>
+            <option value="dfn">Débruitage DeepFilterNet — rapide, voix intacte (défaut)</option>
+            <option value="denoise">Débruitage Resemble — sans re-synthèse</option>
+            <option value="full">Restauration complète (IA générative — voix unique)</option>
           </select>
         </label>
       </div>
       <div class="row" style="margin-top:12px">
         <label class="field">Preset
           <select bind:value={preset} disabled={running}>
-            <option value="podcast">Podcast (chaud, produit)</option>
-            <option value="natural">Naturel (dynamique)</option>
             <option value="neutre">Neutre — aucune coloration</option>
-            <option value="chaud">Chaud — chaleur + anti-réverbération</option>
+            <option value="chaud">Chaud — chaleur + présence</option>
+            <option value="presence">Présence — rattrape un timbre sombre</option>
           </select>
         </label>
         <label class="field">Clarté (MossFormer2)
