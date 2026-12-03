@@ -84,10 +84,15 @@ jobs:
           test -s out.mp3 || { echo "STEP_FAIL=no_output"; exit 1; }
           echo "STEP_OK=rendered"
 
-      # Score against the untouched clean speech. SI-SDR is scale invariant, so
-      # mastering (EQ, compression, -19 LUFS) doesn't count against the result:
-      # what matters is that the output is measurably closer to the reference
-      # than the noisy input was.
+      # Score against the untouched clean speech.
+      #
+      # The default pipeline is now DeepFilterNet (discriminative: it cannot
+      # invent words). It is deliberately gentler than the generative chain --
+      # measured 3.8 dB of noise reduction on this synthetic pink-noise fixture
+      # against 7.6 dB for the generative path -- so the gate is 3 dB. The
+      # generative path is what produced charabia on real recordings; this
+      # fixture only proves the default path still removes noise and keeps the
+      # words.
       - name: Score the restoration
         run: |
           PY="$CRISPVOICE_HOME/.venv/Scripts/python.exe"
@@ -95,7 +100,7 @@ jobs:
           "$PY" tools/score.py \
             --reference ci-assets/podcast_clean.wav \
             --baseline ci-assets/podcast_noisy.wav \
-            --require-noise-reduction 4 \
+            --require-noise-reduction 3 \
             out.mp3 | tee score.json
           echo "STEP_OK=improved"
 
