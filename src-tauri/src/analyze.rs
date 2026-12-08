@@ -183,7 +183,9 @@ pub fn run(
 
     let before = measure(&ffmpeg, input_path);
     if mode.unwrap_or("dfn") == "dfn" {
-        engine::render_dfn(input, &out, &preset, preview)?;
+        engine::render_dfn(input, &out, &preset, preview, &|pct, stage| {
+            eprintln!("[{pct:3}%] {stage}");
+        })?;
     } else {
         engine::render_output(input, &out, Some(&preset), preview, denoise_only, no_clarity)?;
     }

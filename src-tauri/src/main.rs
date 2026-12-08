@@ -101,7 +101,9 @@ fn main() {
             let preset = preset.unwrap_or_else(|| "neutre".to_string());
             // Mode par defaut : DeepFilterNet seul.
             let r = if mode == "dfn" {
-                audio_doctor2_lib::engine::render_dfn(input, output, &preset, preview)
+                audio_doctor2_lib::engine::render_dfn(input, output, &preset, preview, &|pct, stage| {
+                    eprintln!("[{pct:3}%] {stage}");
+                })
             } else {
                 audio_doctor2_lib::engine::render_output(
                     input,

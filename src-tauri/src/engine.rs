@@ -163,6 +163,9 @@ fn build_command(req: &EnhanceRequest) -> Result<std::process::Command, String> 
     if req.no_clarity {
         cmd.arg("--no-clarity");
     }
+    let n = thread_budget();
+    cmd.arg("--threads").arg(n.to_string());
+    cap_threads(&mut cmd, n);
     with_gate(&mut cmd, &req.input);
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
     Ok(cmd)
@@ -223,7 +226,17 @@ pub async fn enhance(
                     line: "[mode] débruitage DeepFilterNet — aucun modèle génératif".into(),
                 },
             );
-            let r = render_dfn(&input, &final_out, &preset, preview);
+            let prog = |pct: u8, stage: &str| {
+                let _ = app3.emit(
+                    "enhance-progress",
+                    Progress {
+                        pct,
+                        stage: stage.to_string(),
+                        line: format!("[{pct:3}%] {stage}"),
+                    },
+                );
+            };
+            let r = render_dfn(&input, &final_out, &preset, preview, &prog);
             match &r {
                 Ok(_) => {
                     let _ = app3.emit("enhance-done", Done { output: final_out.clone() });
@@ -385,6 +398,31 @@ pub async fn enhance(
 
 
 
+
+/// Budget CPU : 60 % des coeurs, jamais moins de 1.
+///
+/// Sur une machine a 8 coeurs -> 4 threads. Applique aux etages neuronaux
+/// (torch respecte OMP_NUM_THREADS a l'import) et a ffmpeg.
+fn thread_budget() -> usize {
+    let cores = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4);
+    ((cores * 6) / 10).max(1)
+}
+
+/// Plafonne les threads des bibliotheques de calcul d'un processus enfant.
+fn cap_threads(cmd: &mut std::process::Command, n: usize) {
+    for var in [
+        "OMP_NUM_THREADS",
+        "MKL_NUM_THREADS",
+        "OPENBLAS_NUM_THREADS",
+        "VECLIB_MAXIMUM_THREADS",
+        "NUMEXPR_NUM_THREADS",
+    ] {
+        cmd.env(var, n.to_string());
+    }
+}
+
 /// Chemin du binaire DeepFilterNet dans son venv.
 fn dfn_bin(root: &Path) -> Result<PathBuf, String> {
     let candidates = if cfg!(windows) {
@@ -421,6 +459,7 @@ pub fn render_dfn(
     output: &str,
     preset: &str,
     preview: Option<f64>,
+    progress: &dyn Fn(u8, &str),
 ) -> Result<String, String> {
     let root = env::require_root()?;
     let bin = dfn_bin(&root)?;
@@ -434,7 +473,9 @@ pub fn render_dfn(
         res
     };
 
+    let threads = thread_budget();
     // 1. Gain d'entree : les modeles et le masque attendent -23 LUFS.
+    progress(3, "Normalisation du niveau");
     let norm = tmp.join("in48.wav");
     let mut a: Vec<String> = vec!["-hide_banner".into(), "-loglevel".into(), "error".into(), "-y".into()];
     a.extend(["-i".to_string(), input.to_string()]);
@@ -454,8 +495,11 @@ pub fn render_dfn(
         return finish(Err(format!("normalisation : {}", String::from_utf8_lossy(&o.stderr).trim())));
     }
 
-    // 2. DeepFilterNet.
-    let o = crate::audio::command(&bin.to_string_lossy())
+    // 2. DeepFilterNet (le binaire est un script Python : on plafonne ses threads).
+    progress(12, "DeepFilterNet (débruitage)");
+    let mut dfn_cmd = crate::audio::command(&bin.to_string_lossy());
+    cap_threads(&mut dfn_cmd, threads);
+    let o = dfn_cmd
         .arg(&norm)
         .arg("-o")
         .arg(&tmp)
@@ -483,6 +527,7 @@ pub fn render_dfn(
     let dfn_out = produced.pop().ok_or("DeepFilterNet n'a produit aucun fichier")?;
 
     // 3. Finition + encodage (ou mux si la cible est un conteneur video).
+    progress(70, "Finition (EQ, limiteur, loudness)");
     let chain = dfn_chain(preset);
     let mux_needed = crate::mux::is_video_container(output);
     let audio_target = if mux_needed {
@@ -494,6 +539,7 @@ pub fn render_dfn(
         "-hide_banner".into(), "-loglevel".into(), "error".into(), "-y".into(),
         "-i".into(), dfn_out.to_string_lossy().to_string(),
         "-af".into(), chain, "-ac".into(), "1".into(), "-ar".into(), "44100".into(),
+        "-threads".into(), threads.to_string(),
     ];
     if audio_target.to_lowercase().ends_with(".mp3") {
         a.extend(["-c:a".into(), "libmp3lame".into(), "-b:a".into(), "192k".into()]);
@@ -509,10 +555,12 @@ pub fn render_dfn(
     }
 
     if mux_needed {
+        progress(92, "Remux de la vidéo");
         if let Err(e) = crate::mux::remux(input, &audio_target, output) {
             return finish(Err(e));
         }
     }
+    progress(100, "Terminé");
     finish(Ok(output.to_string()))
 }
 

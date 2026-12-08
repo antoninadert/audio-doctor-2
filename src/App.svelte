@@ -12,7 +12,7 @@
   // "full" = restauration generative (stage diffusion), "denoise" = debruitage
   // seul : la voix reelle est preservee, seul le bruit part. Seul mode sur pour
   // une langue non anglaise (le stage diffusion anglicise la parole).
-  let mode = "denoise";
+  let mode = "dfn";
   let clarity = false;
   let preview = "";
   let running = false;
@@ -188,7 +188,7 @@
       <div class="row" style="margin-top:12px">
         <label class="field">Preset
           <select bind:value={preset} disabled={running}>
-            <option value="neutre">Neutre — aucune coloration</option>
+            <option value="neutre">Neutre — aucune coloration (défaut)</option>
             <option value="chaud">Chaud — chaleur + présence</option>
             <option value="presence">Présence — rattrape un timbre sombre</option>
           </select>
