@@ -12,7 +12,7 @@
   // du dégât spectral de DeepFilterNet : elle s'applique toujours, sans choix.
   // La restauration générative a été retirée de l'UI : elle réécrit la parole
   // (72,7 % des mots modifiés sur nos mesures).
-  let denoise = "equilibre";
+  let denoise = "fort";
   let density = "marque";
   let preview = "";
   let running = false;
@@ -161,9 +161,10 @@
       <div class="row">
         <label class="field">Débruitage
           <select bind:value={denoise} disabled={running}>
-            <option value="leger">Léger — garde le plus de voix</option>
-            <option value="equilibre">Équilibré — 30 dB (défaut)</option>
-            <option value="fort">Fort — 60 dB, fond très bruité</option>
+            <option value="leger">Léger — 15 dB, garde le plus de voix</option>
+            <option value="equilibre">Équilibré — 30 dB, garde le souffle</option>
+            <option value="fort">Fort — 60 dB (défaut, comme avant)</option>
+            <option value="max">Maximum — 100 dB, coupe les silences</option>
           </select>
         </label>
       </div>

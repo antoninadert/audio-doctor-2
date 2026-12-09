@@ -465,7 +465,7 @@ where
 ///
 /// 30 dB (équilibré) garde ~3 % de bruit résiduel ; 100 dB (= aucune limite)
 /// met les silences au silence numérique et fait perdre aux mots leur souffle.
-pub const DEFAULT_DENOISE: &str = "equilibre";
+pub const DEFAULT_DENOISE: &str = "fort";
 /// Densité validée à l'écoute sur un enregistrement réel.
 pub const DEFAULT_DENSITY: &str = "marque";
 
@@ -473,6 +473,10 @@ fn atten_lim_db(level: &str) -> f32 {
     match level {
         "leger" => 15.0,
         "fort" => 60.0,
+        // 100 dB = aucune limite d'atténuation : c'est le comportement
+        // historique de la pipeline Python, et le seul cran qui étouffe un
+        // fond continu sur un enregistrement long.
+        "max" => 100.0,
         _ => 30.0,
     }
 }
