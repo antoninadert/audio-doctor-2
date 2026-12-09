@@ -423,6 +423,40 @@ fn cap_threads(cmd: &mut std::process::Command, n: usize) {
     }
 }
 
+
+/// Fait avancer la barre a l'interieur d'une etape longue.
+///
+/// Le pourcentage monte vers `to` avec une asymptote (1 - exp(-t/tau)) : il
+/// progresse franchement au debut puis ralentit, sans jamais depasser l'etape
+/// suivante. La valeur exacte est posee par l'appelant a la fin du travail.
+fn with_ticker<F, R>(progress: &F, from: u8, to: u8, label: &str, work: impl FnOnce() -> R) -> R
+where
+    F: Fn(u8, &str) + Sync + ?Sized,
+{
+    use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
+    let stop = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let start = std::time::Instant::now();
+            let tau = 2.5f64; // secondes : 63 % du chemin en 2,5 s
+            while !stop.load(AtomicOrdering::Relaxed) {
+                std::thread::sleep(std::time::Duration::from_millis(400));
+                if stop.load(AtomicOrdering::Relaxed) {
+                    break;
+                }
+                let t = start.elapsed().as_secs_f64();
+                let frac = 1.0 - (-t / tau).exp();
+                let raw = from as f64 + (to as f64 - from as f64) * frac;
+                let pct = (raw as u8).min(to.saturating_sub(1)).max(from);
+                progress(pct, label);
+            }
+        });
+        let r = work();
+        stop.store(true, AtomicOrdering::Relaxed);
+        r
+    })
+}
+
 /// Chemin du binaire DeepFilterNet dans son venv.
 fn dfn_bin(root: &Path) -> Result<PathBuf, String> {
     let candidates = if cfg!(windows) {
@@ -459,7 +493,7 @@ pub fn render_dfn(
     output: &str,
     preset: &str,
     preview: Option<f64>,
-    progress: &dyn Fn(u8, &str),
+    progress: &(dyn Fn(u8, &str) + Sync),
 ) -> Result<String, String> {
     let root = env::require_root()?;
     let bin = dfn_bin(&root)?;
@@ -490,7 +524,10 @@ pub fn render_dfn(
             .map(|x| x.to_string()),
     );
     a.push(norm.to_string_lossy().to_string());
-    let o = crate::audio::command(&ffmpeg).args(&a).output().map_err(|e| e.to_string())?;
+    let o = with_ticker(progress, 3, 12, "Normalisation du niveau", || {
+        crate::audio::command(&ffmpeg).args(&a).output()
+    })
+    .map_err(|e| e.to_string())?;
     if !o.status.success() {
         return finish(Err(format!("normalisation : {}", String::from_utf8_lossy(&o.stderr).trim())));
     }
@@ -499,13 +536,15 @@ pub fn render_dfn(
     progress(12, "DeepFilterNet (débruitage)");
     let mut dfn_cmd = crate::audio::command(&bin.to_string_lossy());
     cap_threads(&mut dfn_cmd, threads);
-    let o = dfn_cmd
-        .arg(&norm)
-        .arg("-o")
-        .arg(&tmp)
-        .env("XDG_CACHE_HOME", root.join("models").join("dfn-cache"))
-        .output()
-        .map_err(|e| format!("DeepFilterNet ne demarre pas : {e}"))?;
+    let o = with_ticker(progress, 12, 68, "DeepFilterNet (débruitage)", || {
+        dfn_cmd
+            .arg(&norm)
+            .arg("-o")
+            .arg(&tmp)
+            .env("XDG_CACHE_HOME", root.join("models").join("dfn-cache"))
+            .output()
+    })
+    .map_err(|e| format!("DeepFilterNet ne demarre pas : {e}"))?;
     if !o.status.success() {
         let err = String::from_utf8_lossy(&o.stderr);
         return finish(Err(format!("DeepFilterNet : {}", err.lines().last().unwrap_or("echec").trim())));
@@ -549,7 +588,10 @@ pub fn render_dfn(
         a.extend(["-c:a".into(), "pcm_s16le".into()]);
     }
     a.push(audio_target.clone());
-    let o = crate::audio::command(&ffmpeg).args(&a).output().map_err(|e| e.to_string())?;
+    let o = with_ticker(progress, 70, 90, "Finition (EQ, limiteur, loudness)", || {
+        crate::audio::command(&ffmpeg).args(&a).output()
+    })
+    .map_err(|e| e.to_string())?;
     if !o.status.success() {
         return finish(Err(format!("encodage : {}", String::from_utf8_lossy(&o.stderr).trim())));
     }
