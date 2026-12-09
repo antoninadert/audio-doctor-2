@@ -712,6 +712,9 @@ pub fn patch_dfn_utils(root: &Path) -> Result<(), String> {
 /// `warm_dfn_model`). L'ancienne heuristique (`checkpoints/` dans le projet)
 /// reste acceptee pour les installs ou le modele est bien la.
 pub fn dfn_ready(root: &Path) -> bool {
+    // Le modèle DFN3 est embarqué dans la crate `deep-filter-rt` : le mode
+    // `dfn` ne dépend plus ni de Python ni d'un téléchargement. Le cache n'est
+    // encore utile qu'au mode `full`, dont le blend appelle le venv.
     let dir = root.join("models").join("dfn-cache");
     if dir.join("OK").exists() {
         return true;

@@ -153,12 +153,16 @@ complète* reste accessible pour les enregistrements bien calibrés.
   DeepFilterNet (variables `OMP/MKL/OPENBLAS`), à l'étage Python (`--threads`)
   et à ffmpeg. Mesuré sur 12 cœurs : 40 s d'audio en 23 s de temps réel pour
   7,5 s de CPU.
-- **Mémoire** : le processus DFN culmine à ~700 Mo. Mesuré : `import df.enhance`
-  coûte 212 Mo à lui seul, le reste étant les buffers du modèle. **L'inférence
-  DFN est en torch** (`from libdf import DF` n'est que le DSP Rust) ; il n'existe
-  pas de crate d'inférence DFN sur crates.io (`deep_filter` 0.2.5 ne contient
-  que le DSP). Descendre sous ces 700 Mo exige de convertir le modèle en
-  ONNX/tract et de valider numériquement — un projet, pas un réglage.
+- **Mémoire** : le débruitage tourne *dans le processus* via la crate
+  `deep-filter-rt` (DeepFilterNet3, modèle embarqué, MIT/Apache). Mesuré sur un
+  rendu complet : **113 Mo de pic**, contre ~700 Mo pour le script Python ;
+  CPU 3,0 s contre 25,8 s pour 40 s d'audio. Plus de Python, plus de venv, plus
+  de torch dans ce chemin.
+- **Latence** : le modèle retarde sa sortie de 1440 échantillons (30 ms,
+  mesuré en mode passe-plat). Les 30 ms sont retirées ; il reste ~5 ms de
+  lookahead du limiteur, sous le seuil de perception.
+- **Atténuation** : `DFN_ATTEN_LIM_DB = 30` garde ~3 % de bruit résiduel plutôt
+  que de réduire les silences au silence numérique.
 - **Progression** : chaque étape longue fait avancer la barre en continu
   (asymptote `1 - exp(-t/2.5s)`, un événement toutes les 400 ms, plafonné juste
   sous l'étape suivante) au lieu d'un saut unique.

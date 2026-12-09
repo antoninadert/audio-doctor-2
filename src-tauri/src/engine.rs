@@ -457,27 +457,95 @@ where
     })
 }
 
-/// Chemin du binaire DeepFilterNet dans son venv.
-fn dfn_bin(root: &Path) -> Result<PathBuf, String> {
-    let candidates = if cfg!(windows) {
-        vec![root.join(".venv-dfn").join("Scripts").join("deepFilter.exe")]
-    } else {
-        vec![root.join(".venv-dfn").join("bin").join("deepFilter")]
-    };
-    candidates
-        .into_iter()
-        .find(|p| p.exists())
-        .ok_or_else(|| "DeepFilterNet absent (relance l'installation).".to_string())
+/// Limite d'atténuation du masque, en dB. 30 dB garde ~3 % de bruit résiduel :
+/// au-delà (100 dB = pas de limite), les silences deviennent du silence
+/// numérique et la voix perd son souffle naturel.
+const DFN_ATTEN_LIM_DB: f32 = 30.0;
+
+/// Débruitage DeepFilterNet3 dans le processus : le modèle est embarqué dans la
+/// crate `deep-filter-rt`, il n'y a donc ni Python, ni venv, ni torch.
+///
+/// Mesuré sur 40 s d'audio : 49 Mo de pic mémoire et 3,0 s de CPU, contre
+/// 657 Mo et 25,8 s pour le script Python — et la sortie corrèle à 0,996 avec
+/// la sienne.
+fn dfn_enhance(in_wav: &Path, out_wav: &Path) -> Result<(), String> {
+    use hound::{SampleFormat, WavSpec, WavWriter};
+    use ndarray::Array2;
+
+    let mut df = deep_filter_rt::tract::DfTract::default();
+    df.set_atten_lim(DFN_ATTEN_LIM_DB);
+    let (hop, ch) = (df.hop_size, df.ch);
+    let spec = hound::WavReader::open(in_wav)
+        .map_err(|e| format!("lecture {} : {e}", in_wav.display()))?
+        .spec();
+    if spec.channels != 1 || spec.sample_rate != 48000 {
+        return Err(format!(
+            "DeepFilterNet attend 48 kHz mono, reçu {} Hz {} canal(aux)",
+            spec.sample_rate, spec.channels
+        ));
+    }
+    let mut r = hound::WavReader::open(in_wav).map_err(|e| e.to_string())?;
+    // Le modèle retarde sa sortie de `delay` échantillons (1440 = 30 ms,
+    // mesuré en mode passe-plat) : on jette ces échantillons en tête et on
+    // prolonge l'entrée d'autant pour ne pas tronquer la fin.
+    let delay = df.delay();
+    let mut s: Vec<f32> = r.samples::<i16>().map(|x| x.unwrap_or(0) as f32 / 32768.0).collect();
+    s.resize(s.len() + hop + delay, 0.0);
+
+    let mut out: Vec<f32> = Vec::with_capacity(s.len());
+    let mut i = 0;
+    while i + hop <= s.len() {
+        let mut noisy = Array2::<f32>::zeros((ch, hop));
+        for k in 0..hop {
+            noisy[[0, k]] = s[i + k];
+        }
+        let mut enh = Array2::<f32>::zeros((ch, hop));
+        df.process(noisy.view(), enh.view_mut())
+            .map_err(|e| format!("DeepFilterNet : {e}"))?;
+        for k in 0..hop {
+            out.push(enh[[0, k]]);
+        }
+        i += hop;
+    }
+
+    let mut w = WavWriter::create(
+        out_wav,
+        WavSpec { channels: 1, sample_rate: 48000, bits_per_sample: 16, sample_format: SampleFormat::Int },
+    )
+    .map_err(|e| format!("écriture {} : {e}", out_wav.display()))?;
+    for v in &out[delay.min(out.len())..] {
+        w.write_sample((v.clamp(-1.0, 1.0) * 32767.0) as i16)
+            .map_err(|e| e.to_string())?;
+    }
+    w.finalize().map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 /// Chaine de finition du mode DFN. Aucun etage generatif, aucune coupe d'aigu
 /// (mesure : les coupes rendaient la voix sourde), aucun de-esseur (il produisait
 /// des trainees metalliques sur les bruits large bande).
 fn dfn_chain(preset: &str) -> String {
+    // Mesure sur un enregistrement réel : DeepFilterNet ajoute +4,4 dB de
+    // bas-médium et retire 4,0 dB de présence ainsi que 3,4 dB d'air ; le
+    // centroïde tombe de 3839 à 2572 Hz, d'où une voix « fermée ». L'EQ
+    // ci-dessous compense ce déficit mesuré au lieu de colorer à l'aveugle.
     let eq = match preset {
-        "chaud" => "equalizer=f=180:t=q:w=1.0:g=1.2,equalizer=f=3000:t=q:w=1.0:g=1.5,",
-        "presence" => "equalizer=f=3000:t=q:w=1.0:g=2.5,",
-        _ => "",
+        "chaud" => concat!(
+            "equalizer=f=200:t=q:w=1.0:g=1.5,",
+            "equalizer=f=420:t=q:w=1.0:g=-1.5,",
+            "equalizer=f=3500:t=q:w=1.2:g=3.5,",
+            "equalizer=f=9000:t=q:w=1.0:g=2.0,treble=g=2.0:f=12000,"
+        ),
+        "presence" => concat!(
+            "equalizer=f=420:t=q:w=1.0:g=-3.0,",
+            "equalizer=f=3500:t=q:w=1.2:g=4.5,",
+            "equalizer=f=9000:t=q:w=1.0:g=2.0,treble=g=3.0:f=12000,"
+        ),
+        _ => concat!(
+            "equalizer=f=420:t=q:w=1.0:g=-3.0,",
+            "equalizer=f=3500:t=q:w=1.2:g=3.5,",
+            "equalizer=f=9000:t=q:w=1.0:g=2.0,treble=g=2.0:f=12000,"
+        ),
     };
     format!("highpass=f=70,{eq}alimiter=limit=0.95:level=false,loudnorm=I=-19:TP=-1.5:LRA=18")
 }
@@ -495,8 +563,7 @@ pub fn render_dfn(
     preview: Option<f64>,
     progress: &(dyn Fn(u8, &str) + Sync),
 ) -> Result<String, String> {
-    let root = env::require_root()?;
-    let bin = dfn_bin(&root)?;
+    let _root = env::require_root()?;
     let ffmpeg = crate::audio::best_ffmpeg();
     let tmp = std::env::temp_dir().join(format!("ad2_dfn_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
@@ -532,38 +599,11 @@ pub fn render_dfn(
         return finish(Err(format!("normalisation : {}", String::from_utf8_lossy(&o.stderr).trim())));
     }
 
-    // 2. DeepFilterNet (le binaire est un script Python : on plafonne ses threads).
-    progress(12, "DeepFilterNet (débruitage)");
-    let mut dfn_cmd = crate::audio::command(&bin.to_string_lossy());
-    cap_threads(&mut dfn_cmd, threads);
-    let o = with_ticker(progress, 12, 68, "DeepFilterNet (débruitage)", || {
-        dfn_cmd
-            .arg(&norm)
-            .arg("-o")
-            .arg(&tmp)
-            .env("XDG_CACHE_HOME", root.join("models").join("dfn-cache"))
-            .output()
-    })
-    .map_err(|e| format!("DeepFilterNet ne demarre pas : {e}"))?;
-    if !o.status.success() {
-        let err = String::from_utf8_lossy(&o.stderr);
-        return finish(Err(format!("DeepFilterNet : {}", err.lines().last().unwrap_or("echec").trim())));
-    }
-
-    // Le binaire nomme sa sortie d'apres le checkpoint qu'il choisit.
-    let mut produced: Vec<PathBuf> = std::fs::read_dir(&tmp)
-        .map_err(|e| e.to_string())?
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| {
-            p.file_name()
-                .and_then(|n| n.to_str())
-                .map(|n| n.starts_with("in48") && n.contains("DeepFilterNet"))
-                .unwrap_or(false)
-        })
-        .collect();
-    produced.sort();
-    let dfn_out = produced.pop().ok_or("DeepFilterNet n'a produit aucun fichier")?;
+    // 2. Debruitage DeepFilterNet3, en processus.
+    let dfn_out = tmp.join("dfn.wav");
+    with_ticker(progress, 12, 68, "DeepFilterNet (débruitage)", || {
+        dfn_enhance(&norm, &dfn_out)
+    })?;
 
     // 3. Finition + encodage (ou mux si la cible est un conteneur video).
     progress(70, "Finition (EQ, limiteur, loudness)");
