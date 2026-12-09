@@ -490,7 +490,10 @@ fn dfn_enhance(in_wav: &Path, out_wav: &Path) -> Result<(), String> {
     // prolonge l'entrée d'autant pour ne pas tronquer la fin.
     let delay = df.delay();
     let mut s: Vec<f32> = r.samples::<i16>().map(|x| x.unwrap_or(0) as f32 / 32768.0).collect();
-    s.resize(s.len() + hop + delay, 0.0);
+    // Longueur exacte a restituer : un rendu plus long que l'entree decale la
+    // piste audio de la video et fait echouer le scoring (masque de reference).
+    let total = s.len();
+    s.resize(total + hop + delay, 0.0);
 
     let mut out: Vec<f32> = Vec::with_capacity(s.len());
     let mut i = 0;
@@ -513,9 +516,15 @@ fn dfn_enhance(in_wav: &Path, out_wav: &Path) -> Result<(), String> {
         WavSpec { channels: 1, sample_rate: 48000, bits_per_sample: 16, sample_format: SampleFormat::Int },
     )
     .map_err(|e| format!("écriture {} : {e}", out_wav.display()))?;
-    for v in &out[delay.min(out.len())..] {
+    let mut written = 0usize;
+    for v in out[delay.min(out.len())..].iter().take(total) {
         w.write_sample((v.clamp(-1.0, 1.0) * 32767.0) as i16)
             .map_err(|e| e.to_string())?;
+        written += 1;
+    }
+    while written < total {
+        w.write_sample(0i16).map_err(|e| e.to_string())?;
+        written += 1;
     }
     w.finalize().map_err(|e| e.to_string())?;
     Ok(())

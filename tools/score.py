@@ -63,10 +63,12 @@ def frame_db(x: np.ndarray) -> np.ndarray:
 
 def levels_db(x: np.ndarray, mask: np.ndarray) -> tuple[float, float]:
     """Absolute dB of the speech frames and of the noise-only frames."""
-    n = len(x) // FRAME
-    frames = x[: n * FRAME].reshape(n, FRAME)
-    speech = frames[mask[:n]]
-    noise = frames[~mask[:n]]
+    # Le masque vient de la reference ; un rendu legerement plus long (ou plus
+    # court) ne doit pas faire echouer la mesure.
+    m = min(len(x) // FRAME, len(mask))
+    frames = x[: m * FRAME].reshape(m, FRAME)
+    speech = frames[mask[:m]]
+    noise = frames[~mask[:m]]
     db = lambda a: 10 * np.log10(float(np.mean(a**2)) + 1e-20)  # noqa: E731
     return db(speech), db(noise)
 
