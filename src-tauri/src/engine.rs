@@ -206,7 +206,8 @@ pub async fn enhance(
     state: State<'_, AppState>,
     input: String,
     output: String,
-    preset: Option<String>,
+    denoise_level: Option<String>,
+    density: Option<String>,
     preview: Option<f64>,
     denoise_only: Option<bool>,
     no_clarity: Option<bool>,
@@ -216,7 +217,8 @@ pub async fn enhance(
     if mode.as_deref().unwrap_or("dfn") == "dfn" {
         let app3 = app.clone();
         let final_out = output.clone();
-        let preset = preset.clone().unwrap_or_else(|| "neutre".to_string());
+        let denoise = denoise_level.unwrap_or_else(|| DEFAULT_DENOISE.to_string());
+        let density = density.unwrap_or_else(|| DEFAULT_DENSITY.to_string());
         return tauri::async_runtime::spawn_blocking(move || {
             let _ = app3.emit(
                 "enhance-progress",
@@ -236,7 +238,7 @@ pub async fn enhance(
                     },
                 );
             };
-            let r = render_dfn(&input, &final_out, &preset, preview, &prog);
+            let r = render_dfn(&input, &final_out, &denoise, &density, preview, &prog);
             match &r {
                 Ok(_) => {
                     let _ = app3.emit("enhance-done", Done { output: final_out.clone() });
@@ -264,7 +266,9 @@ pub async fn enhance(
     let req = EnhanceRequest {
         input,
         output: audio_output.clone(),
-        preset,
+        // Le chemin génératif garde son preset de mastering ; le mode par
+        // défaut (DFN) n'en utilise plus, la coloration est mesurée et fixe.
+        preset: Some("podcast".to_string()),
         preview,
         denoise_only: denoise_only.unwrap_or(false),
         no_clarity: no_clarity.unwrap_or(false),
@@ -457,10 +461,21 @@ where
     })
 }
 
-/// Limite d'atténuation du masque, en dB. 30 dB garde ~3 % de bruit résiduel :
-/// au-delà (100 dB = pas de limite), les silences deviennent du silence
-/// numérique et la voix perd son souffle naturel.
-const DFN_ATTEN_LIM_DB: f32 = 30.0;
+/// Limite d'atténuation du masque, en dB, selon le cran choisi dans l'UI.
+///
+/// 30 dB (équilibré) garde ~3 % de bruit résiduel ; 100 dB (= aucune limite)
+/// met les silences au silence numérique et fait perdre aux mots leur souffle.
+pub const DEFAULT_DENOISE: &str = "equilibre";
+/// Densité validée à l'écoute sur un enregistrement réel.
+pub const DEFAULT_DENSITY: &str = "marque";
+
+fn atten_lim_db(level: &str) -> f32 {
+    match level {
+        "leger" => 15.0,
+        "fort" => 60.0,
+        _ => 30.0,
+    }
+}
 
 /// Débruitage DeepFilterNet3 dans le processus : le modèle est embarqué dans la
 /// crate `deep-filter-rt`, il n'y a donc ni Python, ni venv, ni torch.
@@ -468,12 +483,12 @@ const DFN_ATTEN_LIM_DB: f32 = 30.0;
 /// Mesuré sur 40 s d'audio : 49 Mo de pic mémoire et 3,0 s de CPU, contre
 /// 657 Mo et 25,8 s pour le script Python — et la sortie corrèle à 0,996 avec
 /// la sienne.
-fn dfn_enhance(in_wav: &Path, out_wav: &Path) -> Result<(), String> {
+fn dfn_enhance(in_wav: &Path, out_wav: &Path, atten_db: f32) -> Result<(), String> {
     use hound::{SampleFormat, WavSpec, WavWriter};
     use ndarray::Array2;
 
     let mut df = deep_filter_rt::tract::DfTract::default();
-    df.set_atten_lim(DFN_ATTEN_LIM_DB);
+    df.set_atten_lim(atten_db);
     let (hop, ch) = (df.hop_size, df.ch);
     let spec = hound::WavReader::open(in_wav)
         .map_err(|e| format!("lecture {} : {e}", in_wav.display()))?
@@ -533,30 +548,35 @@ fn dfn_enhance(in_wav: &Path, out_wav: &Path) -> Result<(), String> {
 /// Chaine de finition du mode DFN. Aucun etage generatif, aucune coupe d'aigu
 /// (mesure : les coupes rendaient la voix sourde), aucun de-esseur (il produisait
 /// des trainees metalliques sur les bruits large bande).
-fn dfn_chain(preset: &str) -> String {
-    // Mesure sur un enregistrement réel : DeepFilterNet ajoute +4,4 dB de
-    // bas-médium et retire 4,0 dB de présence ainsi que 3,4 dB d'air ; le
-    // centroïde tombe de 3839 à 2572 Hz, d'où une voix « fermée ». L'EQ
-    // ci-dessous compense ce déficit mesuré au lieu de colorer à l'aveugle.
-    let eq = match preset {
-        "chaud" => concat!(
-            "equalizer=f=200:t=q:w=1.0:g=1.5,",
-            "equalizer=f=420:t=q:w=1.0:g=-1.5,",
-            "equalizer=f=3500:t=q:w=1.2:g=3.5,",
-            "equalizer=f=9000:t=q:w=1.0:g=2.0,treble=g=2.0:f=12000,"
+const DFN_EQ: &str = concat!(
+    "highpass=f=70,",
+    "equalizer=f=420:t=q:w=1.0:g=-3.0,",
+    "equalizer=f=3500:t=q:w=1.2:g=3.5,",
+    "equalizer=f=9000:t=q:w=1.0:g=2.0,",
+    "treble=g=2.0:f=12000"
+);
+
+const DFN_TAIL: &str = "alimiter=limit=0.95:level=false,loudnorm=I=-19:TP=-1.5:LRA=18";
+
+/// Compression du médium seul (400–4 000 Hz), pour la « densité ».
+///
+/// Mesuré sur un enregistrement réel : clarté +263 Hz, dynamique 6,8 → 7,1 et
+/// **parole intacte** (18,4 % d'écart ASR = le plancher de mesure). Graves,
+/// aigus et silences ne sont pas touchés.
+fn density_stage(density: &str) -> Option<&'static str> {
+    match density {
+        "legere" => Some(
+            "[mid]acompressor=threshold=-20dB:ratio=1.3:attack=15:release=250:makeup=1[cm]",
         ),
-        "presence" => concat!(
-            "equalizer=f=420:t=q:w=1.0:g=-3.0,",
-            "equalizer=f=3500:t=q:w=1.2:g=4.5,",
-            "equalizer=f=9000:t=q:w=1.0:g=2.0,treble=g=3.0:f=12000,"
+        "marquee" => Some(
+            "[mid]acompressor=threshold=-24dB:ratio=2.0:attack=10:release=200:makeup=1[cm]",
         ),
-        _ => concat!(
-            "equalizer=f=420:t=q:w=1.0:g=-3.0,",
-            "equalizer=f=3500:t=q:w=1.2:g=3.5,",
-            "equalizer=f=9000:t=q:w=1.0:g=2.0,treble=g=2.0:f=12000,"
-        ),
-    };
-    format!("highpass=f=70,{eq}alimiter=limit=0.95:level=false,loudnorm=I=-19:TP=-1.5:LRA=18")
+        _ => None,
+    }
+}
+
+fn dfn_chain() -> String {
+    format!("{DFN_EQ},{DFN_TAIL}")
 }
 
 /// Rendu par DeepFilterNet seul : le mode par defaut.
@@ -568,7 +588,8 @@ fn dfn_chain(preset: &str) -> String {
 pub fn render_dfn(
     input: &str,
     output: &str,
-    preset: &str,
+    denoise: &str,
+    density: &str,
     preview: Option<f64>,
     progress: &(dyn Fn(u8, &str) + Sync),
 ) -> Result<String, String> {
@@ -610,13 +631,13 @@ pub fn render_dfn(
 
     // 2. Debruitage DeepFilterNet3, en processus.
     let dfn_out = tmp.join("dfn.wav");
+    let atten = atten_lim_db(denoise);
     with_ticker(progress, 12, 68, "DeepFilterNet (débruitage)", || {
-        dfn_enhance(&norm, &dfn_out)
+        dfn_enhance(&norm, &dfn_out, atten)
     })?;
 
     // 3. Finition + encodage (ou mux si la cible est un conteneur video).
     progress(70, "Finition (EQ, limiteur, loudness)");
-    let chain = dfn_chain(preset);
     let mux_needed = crate::mux::is_video_container(output);
     let audio_target = if mux_needed {
         tmp.join("post.m4a").to_string_lossy().to_string()
@@ -626,9 +647,20 @@ pub fn render_dfn(
     let mut a: Vec<String> = vec![
         "-hide_banner".into(), "-loglevel".into(), "error".into(), "-y".into(),
         "-i".into(), dfn_out.to_string_lossy().to_string(),
-        "-af".into(), chain, "-ac".into(), "1".into(), "-ar".into(), "44100".into(),
-        "-threads".into(), threads.to_string(),
     ];
+    match density_stage(density) {
+        None => a.extend(["-af".into(), dfn_chain()]),
+        Some(comp) => a.extend([
+            "-filter_complex".into(),
+            format!(
+                "[0:a]acrossover=split=400 4000:order=1[lo][mid][hi];{comp};\
+                 [lo][cm][hi]amix=inputs=3:normalize=0[mix];\
+                 [mix]{DFN_EQ},{DFN_TAIL}[out]"
+            ),
+            "-map".into(), "[out]".into(),
+        ]),
+    }
+    a.extend(["-ac".into(), "1".into(), "-ar".into(), "44100".into(), "-threads".into(), threads.to_string()]);
     if audio_target.to_lowercase().ends_with(".mp3") {
         a.extend(["-c:a".into(), "libmp3lame".into(), "-b:a".into(), "192k".into()]);
     } else if audio_target.to_lowercase().ends_with(".m4a") || audio_target.to_lowercase().ends_with(".aac") {

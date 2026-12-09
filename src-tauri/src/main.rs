@@ -13,7 +13,8 @@ fn usage() -> ! {
   audio-doctor-2 --analyze <in>        rendu + mesures avant/apres (JSON)
 
 Options de rendu : --mode dfn|denoise|full (defaut : dfn)
-  --preview <s>  --preset neutre|chaud|presence  --no-clarity"
+  --preview <s>  --denoise leger|equilibre|fort (defaut : equilibre)
+  --density aucune|legere|marquee (defaut : marquee)  --no-clarity"
     );
     std::process::exit(2)
 }
@@ -30,6 +31,8 @@ fn main() {
     let mut no_clarity = false;
     // Mode par defaut : DeepFilterNet seul.
     let mut mode: String = "dfn".to_string();
+    let mut denoise = audio_doctor2_lib::engine::DEFAULT_DENOISE.to_string();
+    let mut density = audio_doctor2_lib::engine::DEFAULT_DENSITY.to_string();
     let mut positional: Vec<String> = Vec::new();
     let mut i = 2;
     while i < args.len() {
@@ -41,6 +44,14 @@ fn main() {
             "--preset" => {
                 preset = args.get(i + 1).cloned();
                 i += 2;
+            }
+            "--denoise" => {
+                denoise = args.get(i + 1).cloned().unwrap_or(denoise);
+                i += 1;
+            }
+            "--density" => {
+                density = args.get(i + 1).cloned().unwrap_or(density);
+                i += 1;
             }
             "--mode" => {
                 mode = args.get(i + 1).cloned().unwrap_or_else(|| "dfn".into());
@@ -101,7 +112,7 @@ fn main() {
             let preset = preset.unwrap_or_else(|| "neutre".to_string());
             // Mode par defaut : DeepFilterNet seul.
             let r = if mode == "dfn" {
-                audio_doctor2_lib::engine::render_dfn(input, output, &preset, preview, &|pct, stage| {
+                audio_doctor2_lib::engine::render_dfn(input, output, &denoise, &density, preview, &|pct, stage| {
                     eprintln!("[{pct:3}%] {stage}");
                 })
             } else {

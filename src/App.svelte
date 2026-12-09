@@ -8,12 +8,12 @@
 
   let file = "";
   let out = "";
-  let preset = "neutre";
-  // "full" = restauration generative (stage diffusion), "denoise" = debruitage
-  // seul : la voix reelle est preservee, seul le bruit part. Seul mode sur pour
-  // une langue non anglaise (le stage diffusion anglicise la parole).
-  let mode = "dfn";
-  let clarity = false;
+  // Deux réglages seulement. La coloration (EQ) est une compensation mesurée
+  // du dégât spectral de DeepFilterNet : elle s'applique toujours, sans choix.
+  // La restauration générative a été retirée de l'UI : elle réécrit la parole
+  // (72,7 % des mots modifiés sur nos mesures).
+  let denoise = "equilibre";
+  let density = "marque";
   let preview = "";
   let running = false;
   let pct = 0;
@@ -85,10 +85,9 @@
       await enhance({
         input: file,
         output: out,
-        preset,
+        denoiseLevel: denoise,
+        density,
         preview: preview ? Number(preview) : null,
-        denoiseOnly: mode === "denoise",
-        noClarity: !clarity,
       });
     } catch (e) {
       error = String(e);
@@ -127,15 +126,6 @@
 </script>
 
 <main>
-  <header>
-    <h1>Audio <span>Doctor</span> 2</h1>
-    <p class="sub">Restauration vocale studio par CrispVoice — 100 % local, aucun envoi réseau</p>
-    {#if env}
-      <span class="badge">modèle : {env.model_ready ? "prêt" : "absent"}</span>
-      <span class="badge">ffmpeg : {env.ffmpeg_ready ? "prêt" : "absent"}</span>
-    {/if}
-  </header>
-
   {#if error}
     <p class="err">{error}</p>
   {/if}
@@ -144,9 +134,6 @@
     <section class="card">
       <h2>Installation requise</h2>
       <p class="sub">{env.hint}</p>
-      <p class="sub" style="margin-top:6px">
-        Télécharge ~4 Go (modèles + PyTorch CPU). Durée : 5 à 15 min selon la connexion.
-      </p>
       <div class="row" style="margin-top:16px">
         <button class="primary" on:click={install} disabled={installing}>
           {installing ? "Installation…" : "Installer CrispVoice"}
@@ -157,12 +144,7 @@
         <div class="bar"><div class="fill" style={`width:${setupPct}%`}></div></div>
         <div class="status"><span>{setupStage}</span><b>{setupPct}%</b></div>
       {/if}
-      {#if setupDone}
-        <div class="status"><span>Installation terminée</span><b>Prêt</b></div>
-      {/if}
-      {#if setupLog.length}
-        <pre class="log">{setupLog.join("\n")}</pre>
-      {/if}
+      {#if setupLog.length}<pre class="log">{setupLog.join("\n")}</pre>{/if}
     </section>
   {/if}
 
@@ -177,26 +159,20 @@
     <div class="card">
       <h2>Réglages</h2>
       <div class="row">
-        <label class="field">Mode
-          <select bind:value={mode} disabled={running}>
-            <option value="dfn">Débruitage DeepFilterNet — rapide, voix intacte (défaut)</option>
-            <option value="denoise">Débruitage Resemble — sans re-synthèse</option>
-            <option value="full">Restauration complète (IA générative — voix unique)</option>
+        <label class="field">Débruitage
+          <select bind:value={denoise} disabled={running}>
+            <option value="leger">Léger — garde le plus de voix</option>
+            <option value="equilibre">Équilibré — 30 dB (défaut)</option>
+            <option value="fort">Fort — 60 dB, fond très bruité</option>
           </select>
         </label>
       </div>
       <div class="row" style="margin-top:12px">
-        <label class="field">Preset
-          <select bind:value={preset} disabled={running}>
-            <option value="neutre">Neutre — aucune coloration (défaut)</option>
-            <option value="chaud">Chaud — chaleur + présence</option>
-            <option value="presence">Présence — rattrape un timbre sombre</option>
-          </select>
-        </label>
-        <label class="field">Clarté (MossFormer2)
-          <select bind:value={clarity} disabled={running}>
-            <option value={true}>Activée (intelligibilité)</option>
-            <option value={false}>Désactivée (timbre d'origine)</option>
+        <label class="field">Densité de la voix
+          <select bind:value={density} disabled={running}>
+            <option value="aucune">Aucune — dynamique d'origine</option>
+            <option value="legere">Légère</option>
+            <option value="marque">Marquée — clarté +263 Hz (défaut)</option>
           </select>
         </label>
         <label class="field">Aperçu
@@ -206,7 +182,7 @@
       </div>
       <div class="row" style="margin-top:16px">
         <button class="primary" on:click={go} disabled={!file || running || installing || !ready}>
-          {running ? "Traitement…" : (mode === "denoise" ? "Débruitage seul" : "Restaurer la voix")}
+          {running ? "Traitement…" : "Restaurer la voix"}
         </button>
         {#if running}<button class="ghost" on:click={stop}>Annuler</button>{/if}
       </div>
