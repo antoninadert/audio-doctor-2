@@ -55,7 +55,11 @@ un artefact autour des mots : DFN2 reste le défaut.
 | Léger | 15 dB | garde le maximum de voix et de respirations |
 | Équilibré | 30 dB | ~3 % de bruit résiduel : les fins de mots restent naturelles |
 | **Fort (défaut)** | **60 dB** | reproduit le niveau de bruit des versions précédentes |
-| Maximum | 100 dB | aucune limite : les silences passent au silence numérique |
+| Maximum | 100 dB | aucune limite : silences au silence numérique |
+
+Attention à la falaise : au-delà de 40 dB, le masque de DFN3 coupe les silences
+au silence numérique — mesuré **−240 dBFS à 60 dB comme à 100 dB**. Entre 40 et
+60 dB, il n'y a donc pas de dégradé, seulement un saut.
 
 Sur le fixture bruité (SNR 12,5 dB), la sortie monte à 38,7 dB (30 dB) / 71,1 dB
 (60 dB) / 225,6 dB (100 dB) ; l'ancien chemin Python donnait 56 dB. Sur un

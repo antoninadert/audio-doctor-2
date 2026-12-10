@@ -502,7 +502,12 @@ fn eq_chain(kind: &str) -> &'static str {
 fn atten_lim_db(level: &str) -> f32 {
     match level {
         "leger" => 15.0,
-        "fort" => 60.0,
+        // 40 dB est le dernier cran avant la falaise : à 60 dB le masque met
+        // déjà les silences au silence numérique, exactement comme à 100.
+        // Mesuré : silence 40 dB = -85 dBFS (variation 9,9 dB), 60 dB = -240
+        // dBFS (variation 0). 60 et 100 sont donc indiscernables et 40 est le
+        // seul réglage « fort » qui garde un fond.
+        "fort" => 40.0,
         // 100 dB = aucune limite d'atténuation : c'est le comportement
         // historique de la pipeline Python, et le seul cran qui étouffe un
         // fond continu sur un enregistrement long.
