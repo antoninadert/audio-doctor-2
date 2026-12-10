@@ -20,6 +20,7 @@ crête à −15 dB.
 | Gain d'entrée à −23 LUFS | mots modifiés 40,0 % → 28,6 % | ✅ toujours |
 | EQ de compensation de DFN | centroïde 2572 → 3144 Hz | ✅ fixe, non exposée |
 | Densité multibande 400–4 000 Hz | centroïde +263 Hz, LRA 6,8 → 7,1, mots intacts | ✅ option, **marquée par défaut** |
+| Atténuation limitée à 30 dB | 38,7 dB de SNR, contre 56 dB pour l'ancien défaut à 100 dB | ⚠️ audible en bruit résiduel : défaut passé à **60 dB** |
 | DFN in-process (`deep-filter-rt`) | 657 Mo → 113 Mo, 25,8 s → 3,0 s CPU | ✅ remplace le Python |
 | Progression continue par étape | 48 événements au lieu de 5 sur 40 s | ✅ |
 | Resemble Enhance (génératif) | **72,7 %** des mots modifiés | ❌ retiré de l'UI |

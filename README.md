@@ -43,8 +43,14 @@ L'interface n'expose que ce dont l'effet est mesuré.
 | cran | atténuation | usage |
 |---|---|---|
 | Léger | 15 dB | garde le maximum de voix et de respirations |
-| **Équilibré (défaut)** | **30 dB** | ~3 % de bruit résiduel : les fins de mots restent naturelles |
-| Fort | 60 dB | fond très bruité ; peut manger les consonnes faibles |
+| Équilibré | 30 dB | ~3 % de bruit résiduel : les fins de mots restent naturelles |
+| **Fort (défaut)** | **60 dB** | reproduit le niveau de bruit des versions précédentes |
+| Maximum | 100 dB | aucune limite : les silences passent au silence numérique |
+
+Sur le fixture bruité (SNR 12,5 dB), la sortie monte à 38,7 dB (30 dB) / 71,1 dB
+(60 dB) / 225,6 dB (100 dB) ; l'ancien chemin Python donnait 56 dB. Sur un
+enregistrement réel, 60 dB et 100 dB ramènent déjà les trames les plus calmes au
+silence : au-delà de 60 dB, la différence s'entend surtout dans les respirations.
 
 Le modèle retarde sa sortie de 1440 échantillons (30 ms, mesuré en mode
 passe-plat). Elles sont retirées pour que la piste audio reste synchrone avec la
