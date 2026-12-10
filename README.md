@@ -38,6 +38,16 @@ Le wrapper cherche dans cet ordre :
 
 L'interface n'expose que ce dont l'effet est mesuré.
 
+### Moteur de débruitage
+
+| moteur | modèle | mémoire | comportement des silences |
+|---|---|---|---|
+| **DFN2 (défaut)** | DeepFilterNet2, binaire Python du venv | ~700 Mo | fond naturel qui respire (−94 dBFS) |
+| DFN3 (Rust) | DeepFilterNet3 embarqué (`deep-filter-rt`) | ~110 Mo | coupe au silence numérique (−240 dBFS) |
+
+DFN3 est 13× plus léger et 8× plus rapide, mais son portillonnage s'entend comme
+un artefact autour des mots : DFN2 reste le défaut.
+
 ### Débruitage
 
 | cran | atténuation | usage |
@@ -56,6 +66,13 @@ Le modèle retarde sa sortie de 1440 échantillons (30 ms, mesuré en mode
 passe-plat). Elles sont retirées pour que la piste audio reste synchrone avec la
 vidéo ; il reste ~5 ms de lookahead du limiteur.
 
+### Coloration
+
+| | filtres |
+|---|---|
+| **Ancienne (défaut)** | `+1,2 dB @180` `+1,5 dB @3k` — le preset « chaud » historique |
+| Mesurée | `−3 @420` `+3,5 @3,5k` `+2 @9k` `+2 @12k` — l'inverse du dégât spectral de DFN |
+
 ### Densité de la voix
 
 Compression du **médium seul** (400–4 000 Hz) : graves, aigus et silences ne
@@ -63,9 +80,12 @@ sont pas touchés.
 
 | cran | ratio | centroïde | LRA | mots |
 |---|---|---|---|---|
-| Aucune | — | 3144 Hz | 6,80 | 18,4 % |
+| **Aucune (défaut)** | — | 3144 Hz | 6,80 | 18,4 % |
 | Légère | 1,3:1 | 3218 Hz | 6,50 | intact |
-| **Marquée (défaut)** | **2,0:1** | **3407 Hz** | **7,10** | **18,4 %** |
+| Marquée | 2,0:1 | 3407 Hz | 7,10 | 18,4 % |
+
+La compression remonte le fond sonore pendant les pauses (+1,4 dB mesuré) :
+elle est donc **désactivée par défaut** et réservée aux prises déjà propres.
 
 « 18,4 % » est le **plancher de mesure** de Whisper sur cet enregistrement
 (contrôle : DFN seul). Autrement dit : la parole est intacte.

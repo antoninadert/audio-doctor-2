@@ -190,6 +190,53 @@ ne fournit pas, et sa build Linux n'écrit aucun fichier dans notre conteneur.
 Chemin abandonné au profit de la crate Rust, vérifiable et sans dépendance
 externe.
 
+
+### 3.12 Le crate Rust (DFN3) : équivalent en bruit, différent en silences
+
+La crate `deep-filter-rt` a remplacé le binaire Python en `a9d4af8`. Sur les
+sorties **brutes**, les deux modèles sont quasi équivalents en énergie :
+
+| | 8–16 kHz | silence moyen | variabilité du silence |
+|---|---|---|---|
+| Python DFN2 | −53,7 dB | −93,8 dB | 3,6 dB |
+| Rust DFN3 | −53,0 dB | **−240 dB** | **0,0 dB** |
+
+Le crate n'ajoute donc pas de souffle mesurable, mais il **portillonne** : le
+fond de pièce disparaît complètement entre les mots, puis revient. À l'écoute,
+ce comportement s'entend comme un artefact autour de chaque mot, plus gênant
+qu'un léger fond constant. Décision : les deux moteurs restent disponibles,
+**DFN2 par défaut**.
+
+### 3.13 La compression de densité remonte le fond
+
+Sur un enregistrement réel, comparé à la même chaîne sans compression
+(écoute de l'utilisateur, confirmée par la mesure) :
+
+| | 8–16 kHz |
+|---|---|
+| DFN2 + ancienne EQ (référence) | −47,8 dB |
+| + densité marquée | **−46,4 dB** (+1,4 dB de fond) |
+
+Une compression réduit l'écart entre passages forts et faibles : elle remonte
+donc mécaniquement le bruit pendant les pauses. Décision : densité **désactivée
+par défaut** ; elle reste utile sur un enregistrement déjà propre, jamais sur
+une prise bruitée.
+
+### 3.14 Identifier l'exe de référence plutôt que se fier au souvenir
+
+L'exe fourni par l'utilisateur (« 1.9 ») a été daté par ses chaînes :
+
+| marqueur | présence |
+|---|---|
+| `equalizer=f=180:t=q:w=1.0:g=1.2` (ancien chaud) | oui |
+| `equalizer=f=3500` (EQ mesurée) | non |
+| `deepFilter` (Python) | oui |
+| `deep_filter_rt` (crate) | non |
+
+Conclusion : il s'agit de `f129553`, **avant** la crate et avant l'EQ mesurée.
+Deux itérations avaient été perdues à supposer que `45df24e` était la référence
+alors qu'il contenait déjà les deux changements.
+
 ### 3.11 Le blend « original débruité » de l'étage génératif
 
 Mélanger 75 % de sortie générative et 25 % d'original débruité n'a pas corrigé

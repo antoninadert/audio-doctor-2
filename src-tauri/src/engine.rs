@@ -208,6 +208,8 @@ pub async fn enhance(
     output: String,
     denoise_level: Option<String>,
     density: Option<String>,
+    engine: Option<String>,
+    eq: Option<String>,
     preview: Option<f64>,
     denoise_only: Option<bool>,
     no_clarity: Option<bool>,
@@ -219,6 +221,8 @@ pub async fn enhance(
         let final_out = output.clone();
         let denoise = denoise_level.unwrap_or_else(|| DEFAULT_DENOISE.to_string());
         let density = density.unwrap_or_else(|| DEFAULT_DENSITY.to_string());
+        let engine = engine.unwrap_or_else(|| DEFAULT_ENGINE.to_string());
+        let eq = eq.unwrap_or_else(|| DEFAULT_EQ.to_string());
         return tauri::async_runtime::spawn_blocking(move || {
             let _ = app3.emit(
                 "enhance-progress",
@@ -238,7 +242,7 @@ pub async fn enhance(
                     },
                 );
             };
-            let r = render_dfn(&input, &final_out, &denoise, &density, preview, &prog);
+            let r = render_dfn(&input, &final_out, &engine, &denoise, &density, &eq, preview, &prog);
             match &r {
                 Ok(_) => {
                     let _ = app3.emit("enhance-done", Done { output: final_out.clone() });
@@ -465,9 +469,35 @@ where
 ///
 /// 30 dB (équilibré) garde ~3 % de bruit résiduel ; 100 dB (= aucune limite)
 /// met les silences au silence numérique et fait perdre aux mots leur souffle.
-pub const DEFAULT_DENOISE: &str = "fort";
+pub const DEFAULT_DENOISE: &str = "max";
 /// Densité validée à l'écoute sur un enregistrement réel.
-pub const DEFAULT_DENSITY: &str = "marque";
+pub const DEFAULT_DENSITY: &str = "aucune";
+
+/// Moteur de débruitage.
+///
+/// `dfn2` (défaut) : DeepFilterNet2 via le binaire Python du venv — le moteur
+/// historique. Mesuré sur un enregistrement réel : il laisse un fond de pièce
+/// qui respire pendant les pauses (−93,8 dBFS, variation 3,6 dB).
+/// `dfn3` : DeepFilterNet3 embarqué dans la crate `deep-filter-rt`, 13× moins de
+/// mémoire et 8× moins de CPU — mais il coupe les silences au silence
+/// numérique (−240 dBFS, variation 0 dB), ce qui s'entend comme un
+/// portillonnage autour de chaque mot.
+pub const DEFAULT_ENGINE: &str = "dfn2";
+
+/// Coloration appliquée après le débruitage.
+///
+/// `ancienne` (défaut) : le preset « chaud » historique (+1,2 dB à 180 Hz,
+/// +1,5 dB à 3 kHz), celui de l'exe de référence.
+/// `mesuree` : l'inverse du dégât spectral mesuré de DeepFilterNet (−3 dB à
+/// 420 Hz, +3,5 dB à 3,5 kHz, +2 dB à 9 et 12 kHz).
+pub const DEFAULT_EQ: &str = "ancienne";
+
+fn eq_chain(kind: &str) -> &'static str {
+    match kind {
+        "mesuree" => DFN_EQ,
+        _ => "highpass=f=70,equalizer=f=180:t=q:w=1.0:g=1.2,equalizer=f=3000:t=q:w=1.0:g=1.5",
+    }
+}
 
 fn atten_lim_db(level: &str) -> f32 {
     match level {
@@ -479,6 +509,67 @@ fn atten_lim_db(level: &str) -> f32 {
         "max" => 100.0,
         _ => 30.0,
     }
+}
+
+/// Chemin du binaire DeepFilterNet dans son venv.
+fn dfn_bin(root: &Path) -> Result<PathBuf, String> {
+    let candidate = if cfg!(windows) {
+        root.join(".venv-dfn").join("Scripts").join("deepFilter.exe")
+    } else {
+        root.join(".venv-dfn").join("bin").join("deepFilter")
+    };
+    if candidate.exists() {
+        Ok(candidate)
+    } else {
+        Err("DeepFilterNet2 absent (relance l'installation).".to_string())
+    }
+}
+
+/// Débruitage par le binaire Python (DeepFilterNet2) : le moteur historique.
+///
+/// Il écrit sa sortie à côté de l'entrée, dans un fichier nommé d'après le
+/// checkpoint qu'il choisit — d'où la recherche par motif plutôt qu'un nom fixe.
+fn dfn_enhance_python(
+    root: &Path,
+    in_wav: &Path,
+    atten_db: f32,
+    progress: &(dyn Fn(u8, &str) + Sync),
+) -> Result<PathBuf, String> {
+    let bin = dfn_bin(root)?;
+    let dir = in_wav.parent().ok_or("chemin d'entrée invalide")?;
+    let mut cmd = crate::audio::command(&bin.to_string_lossy());
+    cap_threads(&mut cmd, thread_budget());
+    let out = with_ticker(progress, 12, 68, "DeepFilterNet (débruitage)", || {
+        cmd.arg(in_wav)
+            .arg("-o")
+            .arg(dir)
+            .arg("-a")
+            .arg(format!("{atten_db:.0}"))
+            .env("XDG_CACHE_HOME", root.join("models").join("dfn-cache"))
+            .output()
+    })
+    .map_err(|e| format!("DeepFilterNet ne démarre pas : {e}"))?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        return Err(format!(
+            "DeepFilterNet : {}",
+            err.lines().last().unwrap_or("échec").trim()
+        ));
+    }
+    let stem = in_wav.file_stem().and_then(|s| s.to_str()).unwrap_or("in48");
+    let mut produced: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map_err(|e| e.to_string())?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .map(|n| n.starts_with(stem) && n.contains("DeepFilterNet"))
+                .unwrap_or(false)
+        })
+        .collect();
+    produced.sort();
+    produced.pop().ok_or_else(|| "DeepFilterNet n'a produit aucun fichier".to_string())
 }
 
 /// Débruitage DeepFilterNet3 dans le processus : le modèle est embarqué dans la
@@ -579,8 +670,8 @@ fn density_stage(density: &str) -> Option<&'static str> {
     }
 }
 
-fn dfn_chain() -> String {
-    format!("{DFN_EQ},{DFN_TAIL}")
+fn dfn_chain(eq: &str) -> String {
+    format!("{},{}", eq_chain(eq), DFN_TAIL)
 }
 
 /// Rendu par DeepFilterNet seul : le mode par defaut.
@@ -592,12 +683,14 @@ fn dfn_chain() -> String {
 pub fn render_dfn(
     input: &str,
     output: &str,
+    engine: &str,
     denoise: &str,
     density: &str,
+    eq: &str,
     preview: Option<f64>,
     progress: &(dyn Fn(u8, &str) + Sync),
 ) -> Result<String, String> {
-    let _root = env::require_root()?;
+    let root = env::require_root()?;
     let ffmpeg = crate::audio::best_ffmpeg();
     let tmp = std::env::temp_dir().join(format!("ad2_dfn_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
@@ -634,11 +727,17 @@ pub fn render_dfn(
     }
 
     // 2. Debruitage DeepFilterNet3, en processus.
-    let dfn_out = tmp.join("dfn.wav");
     let atten = atten_lim_db(denoise);
-    with_ticker(progress, 12, 68, "DeepFilterNet (débruitage)", || {
-        dfn_enhance(&norm, &dfn_out, atten)
-    })?;
+    let dfn_out = if engine == "dfn3" {
+        let out = tmp.join("dfn3.wav");
+        with_ticker(progress, 12, 68, "DeepFilterNet3 (Rust)", || {
+            dfn_enhance(&norm, &out, atten)
+        })?;
+        out
+    } else {
+        // Le binaire Python écrit sa sortie à côté de son entrée.
+        dfn_enhance_python(&root, &norm, atten, progress)?
+    };
 
     // 3. Finition + encodage (ou mux si la cible est un conteneur video).
     progress(70, "Finition (EQ, limiteur, loudness)");
@@ -653,13 +752,13 @@ pub fn render_dfn(
         "-i".into(), dfn_out.to_string_lossy().to_string(),
     ];
     match density_stage(density) {
-        None => a.extend(["-af".into(), dfn_chain()]),
+        None => a.extend(["-af".into(), dfn_chain(eq)]),
         Some(comp) => a.extend([
             "-filter_complex".into(),
             format!(
                 "[0:a]acrossover=split=400 4000:order=1[lo][mid][hi];{comp};\
                  [lo][cm][hi]amix=inputs=3:normalize=0[mix];\
-                 [mix]{DFN_EQ},{DFN_TAIL}[out]"
+                 [mix]{},{DFN_TAIL}[out]", eq_chain(eq)
             ),
             "-map".into(), "[out]".into(),
         ]),

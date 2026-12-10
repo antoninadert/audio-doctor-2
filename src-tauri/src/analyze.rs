@@ -186,8 +186,10 @@ pub fn run(
         engine::render_dfn(
             input,
             &out,
+            engine::DEFAULT_ENGINE,
             engine::DEFAULT_DENOISE,
             engine::DEFAULT_DENSITY,
+            engine::DEFAULT_EQ,
             preview,
             &|pct, stage| {
             eprintln!("[{pct:3}%] {stage}");

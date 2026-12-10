@@ -12,8 +12,10 @@
   // du dégât spectral de DeepFilterNet : elle s'applique toujours, sans choix.
   // La restauration générative a été retirée de l'UI : elle réécrit la parole
   // (72,7 % des mots modifiés sur nos mesures).
-  let denoise = "fort";
-  let density = "marque";
+  let engine = "dfn2";
+  let denoise = "max";
+  let density = "aucune";
+  let eq = "ancienne";
   let preview = "";
   let running = false;
   let pct = 0;
@@ -85,8 +87,10 @@
       await enhance({
         input: file,
         output: out,
+        engine,
         denoiseLevel: denoise,
         density,
+        eq,
         preview: preview ? Number(preview) : null,
       });
     } catch (e) {
@@ -159,21 +163,35 @@
     <div class="card">
       <h2>Réglages</h2>
       <div class="row">
-        <label class="field">Débruitage
-          <select bind:value={denoise} disabled={running}>
-            <option value="leger">Léger — 15 dB, garde le plus de voix</option>
-            <option value="equilibre">Équilibré — 30 dB, garde le souffle</option>
-            <option value="fort">Fort — 60 dB (défaut, comme avant)</option>
-            <option value="max">Maximum — 100 dB, coupe les silences</option>
+        <label class="field">Moteur de débruitage
+          <select bind:value={engine} disabled={running}>
+            <option value="dfn2">DFN2 (Python) — précis, fond naturel (défaut)</option>
+            <option value="dfn3">DFN3 (Rust) — rapide, portillonne les silences</option>
           </select>
         </label>
       </div>
       <div class="row" style="margin-top:12px">
+        <label class="field">Débruitage
+          <select bind:value={denoise} disabled={running}>
+            <option value="leger">Léger — 15 dB, garde le plus de voix</option>
+            <option value="equilibre">Équilibré — 30 dB, garde le souffle</option>
+            <option value="fort">Fort — 60 dB</option>
+            <option value="max">Maximum — 100 dB (défaut, comme avant)</option>
+          </select>
+        </label>
+      </div>
+      <div class="row" style="margin-top:12px">
+        <label class="field">Coloration
+          <select bind:value={eq} disabled={running}>
+            <option value="ancienne">Ancienne (défaut) — +1,2@180 +1,5@3k</option>
+            <option value="mesuree">Mesurée — compense DFN, plus claire</option>
+          </select>
+        </label>
         <label class="field">Densité de la voix
           <select bind:value={density} disabled={running}>
-            <option value="aucune">Aucune — dynamique d'origine</option>
+            <option value="aucune">Aucune (défaut) — dynamique d'origine</option>
             <option value="legere">Légère</option>
-            <option value="marque">Marquée — clarté +263 Hz (défaut)</option>
+            <option value="marque">Marquée — remonte le fond, à éviter sur du bruit</option>
           </select>
         </label>
         <label class="field">Aperçu
